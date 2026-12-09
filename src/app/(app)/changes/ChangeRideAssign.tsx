@@ -8,6 +8,13 @@ import {
   assignRequestedBus,
   sendAssignedBusNotice,
 } from "@/app/actions/reception";
+import {
+  WEEKDAY_CODES,
+  WEEKDAY_LABELS,
+  daycareScheduleSummary,
+  normalizeWeekdays,
+  type WeekdayCode,
+} from "@/lib/daycare-days";
 import type { NearbyAssignment } from "@/lib/nearby-assignment";
 import type { Trip } from "@/lib/types";
 
@@ -74,6 +81,7 @@ export function ChangeRideAssign({
   grade,
   request,
   daycareSchedule = "",
+  daycareDays: daycareDaysProp = [],
   sitting = "",
   effectiveDate = "",
   buses = [],
@@ -96,6 +104,7 @@ export function ChangeRideAssign({
   grade: string;
   request?: string;
   daycareSchedule?: string;
+  daycareDays?: WeekdayCode[];
   sitting?: string;
   effectiveDate?: string;
   buses?: string[];
@@ -123,6 +132,16 @@ export function ChangeRideAssign({
   const [vanNumber, setVanNumber] = useState("");
   const [amPickup, setAmPickup] = useState("");
   const [pmPickup, setPmPickup] = useState("");
+  const isDaycareRequest = Boolean(
+    daycareSchedule ||
+      daycareDaysProp.length ||
+      /daycare/i.test(request || ""),
+  );
+  const [daycareDays, setDaycareDays] = useState<WeekdayCode[]>(() => {
+    const fromSchool = normalizeWeekdays(daycareDaysProp);
+    if (fromSchool.length) return fromSchool;
+    return isDaycareRequest ? ["MO", "TU", "WE", "TH"] : [];
+  });
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
   const [assignSaving, setAssignSaving] = useState(false);
@@ -286,6 +305,7 @@ export function ChangeRideAssign({
         trips,
         amPickupTime: amPickup.trim(),
         pmPickupTime: pmPickup.trim(),
+        daycareDays,
       });
       setAssignSaving(false);
       if (!result.ok) {
@@ -397,6 +417,14 @@ export function ChangeRideAssign({
           setOpen(true);
           setReview(changed && Boolean(receipt || draft));
           setError("");
+          const fromSchool = normalizeWeekdays(daycareDaysProp);
+          setDaycareDays(
+            fromSchool.length
+              ? fromSchool
+              : isDaycareRequest
+                ? ["MO", "TU", "WE", "TH"]
+                : [],
+          );
         }}
         className={`rounded-full px-4 py-2 text-sm font-semibold ${
           changed ? "bg-green text-white" : "bg-yellow text-white"
@@ -427,11 +455,10 @@ export function ChangeRideAssign({
             {request ? (
               <p className="mt-1 text-sm font-extrabold text-navy">{request}</p>
             ) : null}
-            {daycareSchedule ? (
+            {isDaycareRequest || daycareSchedule ? (
               <p className="mt-2 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2 text-sm font-semibold text-navy">
-                Daycare days only · {daycareSchedule}. Assign the daycare ride
-                for those days; leave the other school days on the current
-                bus/van.
+                Daycare schedule · edit the days below before Assign. Other
+                school days stay on the current bus/van.
               </p>
             ) : null}
             {sitting ? (
@@ -837,6 +864,86 @@ export function ChangeRideAssign({
                     ))}
                   </div>
                 </div>
+
+                <fieldset className="mt-4">
+                  <legend className="text-sm font-semibold">
+                    Daycare days (company can edit)
+                  </legend>
+                  <p className="mt-1 text-sm text-muted">
+                    Check days that go to daycare on this assignment. Unchecked
+                    days stay on the student&apos;s current bus or van.
+                  </p>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {WEEKDAY_CODES.map((day) => {
+                      const on = daycareDays.includes(day);
+                      return (
+                        <label
+                          key={day}
+                          className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm font-semibold ${
+                            on
+                              ? "border-navy bg-navy text-white"
+                              : "border-line bg-paper text-navy"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={() =>
+                              setDaycareDays((current) =>
+                                on
+                                  ? current.filter((item) => item !== day)
+                                  : [...current, day],
+                              )
+                            }
+                            className="h-4 w-4 accent-teal"
+                          />
+                          {WEEKDAY_LABELS[day]}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDaycareDays(["MO", "TU", "WE", "TH", "FR"])
+                      }
+                      className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold"
+                    >
+                      All school days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDaycareDays(["MO", "TU", "WE", "TH"])
+                      }
+                      className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold"
+                    >
+                      Mon–Thu only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDaycareDays([])}
+                      className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  {daycareDays.length ? (
+                    <p className="mt-2 text-sm font-semibold text-navy">
+                      {daycareScheduleSummary({
+                        daycareDays,
+                        daycareName: "Daycare",
+                        currentRide: "current bus/van",
+                      })}
+                    </p>
+                  ) : (
+                    <p className="mt-2 text-sm text-muted">
+                      No daycare days selected — assignment is for the usual
+                      ride only.
+                    </p>
+                  )}
+                </fieldset>
 
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   {trip === "PM" ? null : (

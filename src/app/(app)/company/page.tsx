@@ -223,14 +223,15 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
     const used = trips.length ? trips : (["AM", "PM"] as Trip[]);
     const notifyEmails = parseRequestNotifyEmails(row.payload);
     let daycareSchedule = "";
+    let daycareDays: ReturnType<typeof normalizeWeekdays> = [];
     try {
       const payload = row.payload ? JSON.parse(row.payload) : null;
-      const days = normalizeWeekdays(payload?.daycareDays);
-      if (days.length) {
+      daycareDays = normalizeWeekdays(payload?.daycareDays);
+      if (daycareDays.length) {
         daycareSchedule =
           payload?.daycareSchedule ||
           daycareScheduleSummary({
-            daycareDays: days,
+            daycareDays,
             daycareName:
               payload?.daycareName || student.daycareName || "Daycare",
             currentRide: payload?.currentRide || "current bus/van",
@@ -251,6 +252,7 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
           : "—",
       request,
       daycareSchedule: daycareSchedule || undefined,
+      daycareDays: daycareDays.length ? daycareDays : undefined,
       sitting: sittingWhere(student),
       requestDate: formatDateTime(requestedAt),
       requestDateKey: schoolLocalTime(requestedAt).dateKey,

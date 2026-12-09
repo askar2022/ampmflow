@@ -1077,6 +1077,8 @@ export async function assignRequestedBus(input: {
   trips?: Trip[];
   amPickupTime?: string;
   pmPickupTime?: string;
+  /** Company-confirmed daycare weekdays (other days stay on current bus/van). */
+  daycareDays?: WeekdayCode[];
 }) {
   const user = await getSession();
   if (!user) return { ok: false as const, error: "Please sign in." };
@@ -1335,17 +1337,8 @@ export async function assignRequestedBus(input: {
     ]);
   }
 
-  const nextLabel =
-    vehicle === "van" ? `${assignedLabel} · ${previous}` : previous;
-  const note = [
-    `Bus company assigned ${assignedLabel}.`,
-    trips.includes("AM") && amPickup ? `AM pickup ${amPickup}.` : "",
-    trips.includes("PM") && pmPickup ? `PM pickup ${pmPickup}.` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const payload =
+  const companyDaycareDays = normalizeWeekdays(input.daycareDays);
+  let payloadText =
     request?.payload ??
     (
       await prisma.changeRequest.findFirst({
@@ -1358,7 +1351,69 @@ export async function assignRequestedBus(input: {
         select: { payload: true },
       })
     )?.payload;
-  const fromRequest = parseRequestNotifyEmails(payload);
+
+  let parsedPayload: Record<string, unknown> = {};
+  try {
+    parsedPayload = payloadText ? JSON.parse(payloadText) : {};
+  } catch {
+    parsedPayload = {};
+  }
+  const currentRide =
+    String(parsedPayload.currentRide || "").trim() || "current bus/van";
+  const daycareName =
+    String(parsedPayload.daycareName || "").trim() || "Daycare";
+  const daycareSchedule = companyDaycareDays.length
+    ? daycareScheduleSummary({
+        daycareDays: companyDaycareDays,
+        daycareName,
+        currentRide,
+      })
+    : "";
+
+  if (companyDaycareDays.length && request?.id) {
+    const nextPayload = {
+      ...parsedPayload,
+      daycareDays: companyDaycareDays,
+      daycareSchedule,
+      currentRide,
+      daycareName,
+    };
+    payloadText = JSON.stringify(nextPayload);
+    await prisma.changeRequest
+      .update({
+        where: { id: request.id },
+        data: {
+          payload: payloadText,
+          details: [
+            daycareSchedule,
+            `Assigned ${assignedLabel}.`,
+            `Company confirmed daycare days; other school days stay on ${currentRide}.`,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  const nextLabel = [
+    vehicle === "van" ? `${assignedLabel} · ${previous}` : previous,
+    daycareSchedule,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const note = [
+    `Bus company assigned ${assignedLabel}.`,
+    daycareSchedule
+      ? `${daycareSchedule}. Other school days stay on ${currentRide}.`
+      : "",
+    trips.includes("AM") && amPickup ? `AM pickup ${amPickup}.` : "",
+    trips.includes("PM") && pmPickup ? `PM pickup ${pmPickup}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const fromRequest = parseRequestNotifyEmails(payloadText);
   const when = vehicle === "van" ? "Assigned van" : "Assigned bus";
   const studentName = `${row.firstName} ${row.lastName}`.trim();
 
@@ -1381,6 +1436,8 @@ export async function assignRequestedBus(input: {
     busCompanyEmail: fromRequest.busCompanyEmail,
     coordinatorEmail: fromRequest.coordinatorEmail,
     frontDeskEmail: fromRequest.frontDeskEmail,
+    daycareDays: companyDaycareDays,
+    daycareSchedule,
     trips,
     amPickup: trips.includes("AM") ? amPickup : "",
     pmPickup: trips.includes("PM") ? pmPickup : "",
