@@ -7,7 +7,7 @@ import { saveReceptionChange } from "@/app/actions/reception";
 import { bootstrapWaitingForm } from "@/app/actions/waiting-form";
 import {
   WEEKDAY_CODES,
-  WEEKDAY_SHORT,
+  WEEKDAY_LABELS,
   daycareScheduleSummary,
   type WeekdayCode,
 } from "@/lib/daycare-days";
@@ -520,36 +520,65 @@ export function StudentChangeRequestForm({
             </label>
             <fieldset className="sm:col-span-2">
               <legend className="text-sm font-semibold">
-                Days for daycare
+                Select daycare days
               </legend>
               <p className="mt-1 text-sm text-muted">
-                Tap the days this student goes to daycare. Days you leave off
-                stay on their current bus or van (home route).
+                Check each day the student goes to daycare. Days left unchecked
+                stay on their current bus or van (home).
               </p>
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {WEEKDAY_CODES.map((day) => {
                   const on = daycareDays.includes(day);
                   return (
-                    <button
+                    <label
                       key={day}
-                      type="button"
-                      onClick={() =>
-                        setDaycareDays((current) =>
-                          on
-                            ? current.filter((item) => item !== day)
-                            : [...current, day],
-                        )
-                      }
-                      className={`min-h-[40px] rounded-full px-3.5 text-sm font-semibold ${
+                      className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold ${
                         on
-                          ? "bg-navy text-white"
-                          : "border border-line bg-paper text-navy"
+                          ? "border-navy bg-navy text-white"
+                          : "border-line bg-paper text-navy"
                       }`}
                     >
-                      {WEEKDAY_SHORT[day]}
-                    </button>
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() =>
+                          setDaycareDays((current) =>
+                            on
+                              ? current.filter((item) => item !== day)
+                              : [...current, day],
+                          )
+                        }
+                        className="h-4 w-4 accent-teal"
+                      />
+                      {WEEKDAY_LABELS[day]}
+                    </label>
                   );
                 })}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDaycareDays(["MO", "TU", "WE", "TH", "FR"])
+                  }
+                  className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold"
+                >
+                  All school days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDaycareDays(["MO", "TU", "WE", "TH"])}
+                  className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold"
+                >
+                  Mon–Thu only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDaycareDays([])}
+                  className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold"
+                >
+                  Clear
+                </button>
               </div>
               {tried && !daycareDays.length ? (
                 <p className="mt-2 text-sm text-red">
