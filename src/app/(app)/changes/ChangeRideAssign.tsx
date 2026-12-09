@@ -73,6 +73,7 @@ export function ChangeRideAssign({
   studentName,
   grade,
   request,
+  daycareSchedule = "",
   sitting = "",
   effectiveDate = "",
   buses = [],
@@ -94,6 +95,7 @@ export function ChangeRideAssign({
   studentName: string;
   grade: string;
   request?: string;
+  daycareSchedule?: string;
   sitting?: string;
   effectiveDate?: string;
   buses?: string[];
@@ -424,6 +426,13 @@ export function ChangeRideAssign({
             <p className="mt-0.5 text-sm text-muted">Grade {grade}</p>
             {request ? (
               <p className="mt-1 text-sm font-extrabold text-navy">{request}</p>
+            ) : null}
+            {daycareSchedule ? (
+              <p className="mt-2 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2 text-sm font-semibold text-navy">
+                Daycare days only · {daycareSchedule}. Assign the daycare ride
+                for those days; leave the other school days on the current
+                bus/van.
+              </p>
             ) : null}
             {sitting ? (
               <p className="mt-1 text-sm font-semibold text-navy">

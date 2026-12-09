@@ -35,6 +35,11 @@ import {
   normalizeVanLabel,
 } from "@/lib/school-fleet";
 import {
+  daycareScheduleSummary,
+  normalizeWeekdays,
+  type WeekdayCode,
+} from "@/lib/daycare-days";
+import {
   parseRequestNotifyEmails,
   requestHasNotifyEmails,
   requestNotifyEmailsPayload,
@@ -55,6 +60,8 @@ export type ReceptionChangeInput = {
   daycareName?: string;
   daycareAddress?: string;
   daycarePhone?: string;
+  /** School days the student goes to daycare (other days stay on current bus/van). */
+  daycareDays?: WeekdayCode[];
   parentPhone?: string;
   parentPhone2?: string;
   parentEmail?: string;
@@ -277,6 +284,8 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
     return { ok: false as const, error: "Enter the new drop-off address." };
   }
 
+  const daycareDays =
+    destination === "DAYCARE" ? normalizeWeekdays(input.daycareDays) : [];
   if (destination === "DAYCARE") {
     const hasDaycare =
       loaded.record.daycareId ||
@@ -286,6 +295,13 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
       return {
         ok: false as const,
         error: "Enter the daycare name so we can send the student there.",
+      };
+    }
+    if (!daycareDays.length) {
+      return {
+        ok: false as const,
+        error:
+          "Choose which school days go to daycare. Other days stay on the current bus or van.",
       };
     }
     if (input.daycareName?.trim() || input.daycareAddress?.trim()) {
@@ -298,6 +314,39 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
       );
     }
   }
+
+  const currentRideLabels = [
+    ...new Set(
+      input.trips
+        .map((trip) => {
+          const plan = trip === "AM" ? loaded.effective.am : loaded.effective.pm;
+          if (plan.busNumber) return `Bus ${plan.busNumber}`;
+          return "";
+        })
+        .filter(Boolean),
+    ),
+  ];
+  // Van stays on Student.vehicleId even when bus route is waiting.
+  const vehicleName = await prisma.student
+    .findUnique({
+      where: { id: input.studentId },
+      select: { vehicle: { select: { name: true } } },
+    })
+    .then((row) => row?.vehicle?.name || "")
+    .catch(() => "");
+  if (vehicleName) currentRideLabels.push(vehicleName);
+  const currentRide = currentRideLabels.join(" / ") || "current bus/van";
+  const daycareSchedule =
+    destination === "DAYCARE"
+      ? daycareScheduleSummary({
+          daycareDays,
+          daycareName:
+            input.daycareName?.trim() ||
+            loaded.effective.daycareName ||
+            "Daycare",
+          currentRide,
+        })
+      : "";
 
   const when =
     input.duration === "DATE_RANGE" && input.startDate && input.endDate
@@ -370,12 +419,17 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
         : `Transportation change — ${student.fullName}`;
   const requestDetail =
     destination === "DAYCARE"
-      ? input.daycareName?.trim() ||
+      ? daycareSchedule ||
+        input.daycareName?.trim() ||
         student.daycareName ||
         "Daycare"
       : destination === "CUSTOM"
         ? input.customAddress?.trim() || "New address"
         : planLine(student, input.trips);
+  const scheduleNote = daycareSchedule
+    ? `${daycareSchedule}. Assign daycare for those days only; leave home days on ${currentRide}.`
+    : "";
+  const combinedNote = [note, scheduleNote].filter(Boolean).join(" ");
   await prisma.changeRequest
     .create({
       data: {
@@ -388,8 +442,8 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
           requestDetail,
           planLine(student, input.trips),
           when,
-          note,
-          waiting ? "Waiting for a bus route." : "",
+          combinedNote,
+          waiting ? "Waiting for a daycare route on the selected days." : "",
           `Entered by ${user.name}.`,
         ]
           .filter(Boolean)
@@ -403,6 +457,9 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
           waiting,
           daycareName: input.daycareName || student.daycareName || "",
           customAddress: input.customAddress || "",
+          daycareDays,
+          currentRide,
+          daycareSchedule,
           emails: requestNotifyEmailsPayload({
             parentEmail,
             parentPhone,
@@ -425,9 +482,9 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
       student,
       trips: input.trips,
       previous,
-      next: planLine(student, input.trips),
+      next: daycareSchedule || planLine(student, input.trips),
       when,
-      note,
+      note: combinedNote,
       waiting,
       destination,
       parentSms:

@@ -21,6 +21,10 @@ import {
 import { loadCompanyOpenRequests } from "@/lib/company-open-requests";
 import { changeRequestLabel, isPlanWaiting, isWaitingRide } from "@/lib/format";
 import {
+  daycareScheduleSummary,
+  normalizeWeekdays,
+} from "@/lib/daycare-days";
+import {
   parseRequestNotifyEmails,
   requestHasNotifyEmails,
 } from "@/lib/request-notify-emails";
@@ -71,7 +75,21 @@ function requestFromChange(row: {
   const blob = `${row.title} ${row.details} ${row.payload || ""}`;
   try {
     const payload = row.payload ? JSON.parse(row.payload) : null;
-    if (payload?.daycareName) return `Daycare · ${payload.daycareName}`;
+    if (payload?.destination === "DAYCARE" || payload?.daycareName) {
+      const days = normalizeWeekdays(payload?.daycareDays);
+      if (days.length) {
+        return (
+          payload?.daycareSchedule ||
+          daycareScheduleSummary({
+            daycareDays: days,
+            daycareName:
+              payload?.daycareName || row.student.daycareName || "Daycare",
+            currentRide: payload?.currentRide || "current bus/van",
+          })
+        );
+      }
+      if (payload?.daycareName) return `Daycare · ${payload.daycareName}`;
+    }
     if (payload?.customAddress) return `New address · ${payload.customAddress}`;
   } catch {
     // ignore
@@ -204,6 +222,23 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
       : (["AM", "PM"] as Trip[]);
     const used = trips.length ? trips : (["AM", "PM"] as Trip[]);
     const notifyEmails = parseRequestNotifyEmails(row.payload);
+    let daycareSchedule = "";
+    try {
+      const payload = row.payload ? JSON.parse(row.payload) : null;
+      const days = normalizeWeekdays(payload?.daycareDays);
+      if (days.length) {
+        daycareSchedule =
+          payload?.daycareSchedule ||
+          daycareScheduleSummary({
+            daycareDays: days,
+            daycareName:
+              payload?.daycareName || student.daycareName || "Daycare",
+            currentRide: payload?.currentRide || "current bus/van",
+          });
+      }
+    } catch {
+      // ignore
+    }
     return {
       id: row.id,
       studentId: student.id,
@@ -215,6 +250,7 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
           ? student.parentName
           : "—",
       request,
+      daycareSchedule: daycareSchedule || undefined,
       sitting: sittingWhere(student),
       requestDate: formatDateTime(requestedAt),
       requestDateKey: schoolLocalTime(requestedAt).dateKey,

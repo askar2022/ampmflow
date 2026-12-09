@@ -5,6 +5,12 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveReceptionChange } from "@/app/actions/reception";
 import { bootstrapWaitingForm } from "@/app/actions/waiting-form";
+import {
+  WEEKDAY_CODES,
+  WEEKDAY_SHORT,
+  daycareScheduleSummary,
+  type WeekdayCode,
+} from "@/lib/daycare-days";
 import type { DurationType, Trip } from "@/lib/types";
 
 export type RequestStudent = {
@@ -98,6 +104,12 @@ export function StudentChangeRequestForm({
   const [daycareName, setDaycareName] = useState(starter.daycareName);
   const [daycareAddress, setDaycareAddress] = useState(starter.daycareAddress);
   const [daycarePhone, setDaycarePhone] = useState(starter.daycarePhone);
+  const [daycareDays, setDaycareDays] = useState<WeekdayCode[]>([
+    "MO",
+    "TU",
+    "WE",
+    "TH",
+  ]);
   const [customAddress, setCustomAddress] = useState("");
   const [parentPhone, setParentPhone] = useState(starter.parentPhone);
   const [parentPhone2, setParentPhone2] = useState(starter.parentPhone2);
@@ -217,6 +229,12 @@ export function StudentChangeRequestForm({
       showError("Enter the daycare name.");
       return;
     }
+    if (kind === "daycare" && !daycareDays.length) {
+      showError(
+        "Choose which days go to daycare. Other days stay on the current bus or van.",
+      );
+      return;
+    }
     if (!parentPhone.trim()) {
       showError("Primary 1 phone is required.");
       return;
@@ -265,6 +283,7 @@ export function StudentChangeRequestForm({
             daycareName: kind === "daycare" ? daycareName : "",
             daycareAddress: kind === "daycare" ? daycareAddress : "",
             daycarePhone: kind === "daycare" ? daycarePhone : "",
+            daycareDays: kind === "daycare" ? daycareDays : [],
             parentPhone,
             parentPhone2,
             parentEmail,
@@ -310,7 +329,7 @@ export function StudentChangeRequestForm({
     kind === "daycare" ? "Daycare add or change" : "New address";
   const blurb =
     kind === "daycare"
-      ? "Select the student, enter daycare details, then tap Submit."
+      ? "Select the student, daycare details, and which school days go to daycare. Other days stay on the current bus or van."
       : "Select the student, enter the new drop-off address and parent email, then tap Submit.";
 
   const missingAddress = tried && kind === "address" && !customAddress.trim();
@@ -499,6 +518,54 @@ export function StudentChangeRequestForm({
                 className="mt-1 w-full rounded-xl border border-line bg-paper px-3 py-2 font-normal"
               />
             </label>
+            <fieldset className="sm:col-span-2">
+              <legend className="text-sm font-semibold">
+                Days for daycare
+              </legend>
+              <p className="mt-1 text-sm text-muted">
+                Tap the days this student goes to daycare. Days you leave off
+                stay on their current bus or van (home route).
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {WEEKDAY_CODES.map((day) => {
+                  const on = daycareDays.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() =>
+                        setDaycareDays((current) =>
+                          on
+                            ? current.filter((item) => item !== day)
+                            : [...current, day],
+                        )
+                      }
+                      className={`min-h-[40px] rounded-full px-3.5 text-sm font-semibold ${
+                        on
+                          ? "bg-navy text-white"
+                          : "border border-line bg-paper text-navy"
+                      }`}
+                    >
+                      {WEEKDAY_SHORT[day]}
+                    </button>
+                  );
+                })}
+              </div>
+              {tried && !daycareDays.length ? (
+                <p className="mt-2 text-sm text-red">
+                  Choose at least one daycare day.
+                </p>
+              ) : null}
+              {daycareDays.length ? (
+                <p className="mt-2 text-sm font-semibold text-navy">
+                  {daycareScheduleSummary({
+                    daycareDays,
+                    daycareName: daycareName || "Daycare",
+                    currentRide: "current bus/van",
+                  })}
+                </p>
+              ) : null}
+            </fieldset>
           </div>
         ) : (
           <label className="block text-sm font-semibold">

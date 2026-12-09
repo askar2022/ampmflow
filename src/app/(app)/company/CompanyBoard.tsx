@@ -13,6 +13,8 @@ export type CompanyRequest = {
   teacher: string;
   parent: string;
   request: string;
+  /** Daycare weekday schedule from the school request, when present. */
+  daycareSchedule?: string;
   sitting?: string;
   requestDate?: string;
   requestDateKey?: string;
@@ -217,6 +219,7 @@ export function CompanyBoard({
                           studentName={row.name}
                           grade={row.grade}
                           request={row.request}
+                          daycareSchedule={row.daycareSchedule}
                           sitting={row.sitting}
                           effectiveDate={row.effectiveDate}
                           buses={desk.buses}
