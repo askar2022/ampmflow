@@ -2,7 +2,7 @@ import { getSession } from "@/lib/auth";
 import { AIM_FLEET_LABELS, isAimSchool } from "@/lib/aim-fleet";
 import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
-import { loadStudents } from "@/lib/transportation";
+import { loadDeskStudents } from "@/lib/transportation";
 import { ReceptionDesk } from "./ReceptionDesk";
 
 export const dynamic = "force-dynamic";
@@ -18,14 +18,17 @@ export default async function DashboardPage({
   const { student: selectedId = "" } = await searchParams;
 
   let school: { name: string } | null = null;
-  let students: Awaited<ReturnType<typeof loadStudents>> = [];
+  let students: Awaited<ReturnType<typeof loadDeskStudents>>["students"] = [];
+  let studentVanId: Record<string, string> = {};
 
   try {
     school = await prisma.school.findUnique({
       where: { id: session.schoolId },
       select: { name: true },
     });
-    students = await loadStudents(session.schoolId);
+    const desk = await loadDeskStudents(session.schoolId);
+    students = desk.students;
+    studentVanId = desk.studentVanId;
   } catch (error) {
     if (isNextNavigation(error)) throw error;
     return <PageBusy title="Front Desk is busy" href="/dashboard" />;
@@ -48,30 +51,19 @@ export default async function DashboardPage({
     : fromPlans;
 
   let vans: { id: string; name: string }[] = [];
-  let studentVanId: Record<string, string> = {};
   let busCompanyEmail = "";
 
   if (!aim) {
-    const [vanRows, vehicleRows] = await Promise.all([
-      prisma.student
-        .findMany({
-          where: {
-            schoolId: session.schoolId,
-            active: true,
-            vehicleId: { not: null },
-          },
-          select: { id: true, vehicleId: true },
-        })
-        .catch(() => [] as Array<{ id: string; vehicleId: string | null }>),
-      prisma
-        .$queryRaw<Array<{ id: string; name: string; vehicleType: string }>>`
-          SELECT "id", "name", "vehicleType"
-          FROM "TransportVehicle"
-          WHERE "schoolId" = ${session.schoolId}
-          ORDER BY "name"
-        `
-        .catch(() => [] as Array<{ id: string; name: string; vehicleType: string }>),
-    ]);
+    const vehicleRows = await prisma
+      .$queryRaw<Array<{ id: string; name: string; vehicleType: string }>>`
+        SELECT "id", "name", "vehicleType"
+        FROM "TransportVehicle"
+        WHERE "schoolId" = ${session.schoolId}
+        ORDER BY "name"
+      `
+      .catch(
+        () => [] as Array<{ id: string; name: string; vehicleType: string }>,
+      );
     vans = vehicleRows
       .filter(
         (vehicle) =>
@@ -79,11 +71,6 @@ export default async function DashboardPage({
           /van/i.test(vehicle.name),
       )
       .map((vehicle) => ({ id: vehicle.id, name: vehicle.name }));
-    studentVanId = Object.fromEntries(
-      vanRows
-        .filter((row) => row.vehicleId)
-        .map((row) => [row.id, row.vehicleId as string]),
-    );
   }
 
   const settings = await prisma

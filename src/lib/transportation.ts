@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { dateInRange, schoolLocalTime, todayKey } from "./dates";
 import { displayTeacherName, formatAddress, locationFor } from "./format";
@@ -360,6 +361,223 @@ function changeListCompat(students: EffectiveStudent[]) {
       student.pm.source === "TODAY" ||
       student.pm.source === "DATE_RANGE",
   );
+}
+
+type DeskSqlRow = {
+  id: string;
+  studentId: string;
+  firstName: string;
+  lastName: string;
+  grade: string;
+  parentName: string;
+  parentPhone: string;
+  parentPhone2: string;
+  parentEmail: string;
+  emergencyName: string;
+  emergencyPhone: string;
+  notes: string;
+  enrollmentSource: string;
+  classroomId: string;
+  vehicleId: string | null;
+  classroomName: string | null;
+  teacherName: string | null;
+  teacherEmail: string | null;
+  line1: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+};
+
+type DeskPlanSqlRow = {
+  studentId: string;
+  trip: string;
+  type: string;
+  destination: string;
+  waitingForAssignment: boolean;
+  notes: string;
+  pickupTime: string;
+  busNumber: string | null;
+  durationType?: string | null;
+};
+
+function deskPlan(
+  trip: Trip,
+  row?: DeskPlanSqlRow,
+  source: PlanSnapshot["source"] = "PERMANENT",
+): PlanSnapshot {
+  if (!row) return emptyPlan(trip);
+  const type = (row.type as TransportType) || null;
+  const plan: PlanSnapshot = {
+    trip,
+    type,
+    destination: (row.destination as Destination) || null,
+    busNumber: row.busNumber || null,
+    daycareName: null,
+    customAddress: null,
+    waitingForAssignment: Boolean(row.waitingForAssignment),
+    notes: row.notes || "",
+    pickupTime: row.pickupTime || "",
+    source,
+    location:
+      type === "PARENT" ? "Parent pickup area" : "Bus loading area",
+  };
+  plan.location = locationFor(plan);
+  return plan;
+}
+
+/** Front Desk only — three flat SQL queries instead of a nested Prisma include. */
+export async function loadDeskStudents(schoolId: string, day = todayKey()) {
+  const rows = await prisma.$queryRaw<DeskSqlRow[]>`
+    SELECT
+      s.id,
+      s."studentId",
+      s."firstName",
+      s."lastName",
+      s.grade,
+      s."parentName",
+      s."parentPhone",
+      s."parentPhone2",
+      s."parentEmail",
+      s."emergencyName",
+      s."emergencyPhone",
+      s.notes,
+      s."enrollmentSource",
+      s."classroomId",
+      s."vehicleId",
+      c.name AS "classroomName",
+      t.name AS "teacherName",
+      t.email AS "teacherEmail",
+      a.line1,
+      a.city,
+      a.state,
+      a.zip
+    FROM "Student" s
+    LEFT JOIN "Classroom" c ON c.id = s."classroomId"
+    LEFT JOIN LATERAL (
+      SELECT name, email
+      FROM "Teacher"
+      WHERE "classroomId" = s."classroomId"
+      ORDER BY name
+      LIMIT 1
+    ) t ON true
+    LEFT JOIN "Address" a ON a.id = s."homeAddressId"
+    WHERE s."schoolId" = ${schoolId} AND s.active = true
+    ORDER BY s."lastName", s."firstName"
+  `;
+
+  const studentVanId = Object.fromEntries(
+    rows
+      .filter((row) => row.vehicleId)
+      .map((row) => [row.id, row.vehicleId as string]),
+  );
+  if (!rows.length) {
+    return { students: [] as EffectiveStudent[], studentVanId };
+  }
+
+  const ids = Prisma.join(rows.map((row) => row.id));
+  const [assignments, temps] = await Promise.all([
+    prisma.$queryRaw<DeskPlanSqlRow[]>`
+      SELECT
+        ta."studentId",
+        ta.trip,
+        ta.type,
+        ta.destination,
+        ta."waitingForAssignment",
+        ta.notes,
+        ta."pickupTime",
+        br.number AS "busNumber"
+      FROM "TransportationAssignment" ta
+      LEFT JOIN "BusRoute" br ON br.id = ta."busRouteId"
+      WHERE ta."studentId" IN (${ids})
+    `,
+    prisma.$queryRaw<DeskPlanSqlRow[]>`
+      SELECT
+        tc."studentId",
+        tc.trip,
+        tc.type,
+        tc.destination,
+        tc."waitingForAssignment",
+        tc.reason AS notes,
+        '' AS "pickupTime",
+        br.number AS "busNumber",
+        tc."durationType" AS "durationType"
+      FROM "TemporaryChange" tc
+      LEFT JOIN "BusRoute" br ON br.id = tc."busRouteId"
+      WHERE tc.undone = false
+        AND tc.status = 'APPROVED'
+        AND tc."endDate" >= ${day}
+        AND tc."studentId" IN (${ids})
+    `,
+  ]);
+
+  const assignmentByKey = new Map<string, DeskPlanSqlRow>();
+  for (const row of assignments) {
+    assignmentByKey.set(`${row.studentId}:${row.trip}`, row);
+  }
+  const tempByKey = new Map<string, DeskPlanSqlRow>();
+  for (const row of temps) {
+    const key = `${row.studentId}:${row.trip}`;
+    const current = tempByKey.get(key);
+    if (!current || row.durationType === "TODAY") {
+      tempByKey.set(key, row);
+    }
+  }
+
+  const students: EffectiveStudent[] = rows.map((row) => {
+    const amTemp = tempByKey.get(`${row.id}:AM`);
+    const pmTemp = tempByKey.get(`${row.id}:PM`);
+    return {
+      id: row.id,
+      studentId: row.studentId,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      fullName: `${row.firstName} ${row.lastName}`,
+      grade: row.grade || "—",
+      parentName: displayParentName(row.parentName, row.parentEmail),
+      parentPhone: row.parentPhone || "—",
+      parentPhone2: row.parentPhone2 || "",
+      parentEmail: row.parentEmail || "",
+      emergencyName: row.emergencyName || "",
+      emergencyPhone: row.emergencyPhone || "",
+      homeAddress: formatAddress({
+        line1: row.line1 || "",
+        city: row.city || "",
+        state: row.state || "",
+        zip: row.zip || "",
+      }),
+      daycareName: null,
+      daycareAddress: null,
+      daycarePhone: null,
+      classroomId: row.classroomId,
+      classroomName: row.classroomName || "Unassigned",
+      teacherName: displayTeacherName(row.teacherName),
+      teacherEmail: row.teacherEmail || "",
+      notes: row.notes || "",
+      enrollmentSource: row.enrollmentSource || "RETURNING",
+      am: deskPlan(
+        "AM",
+        amTemp || assignmentByKey.get(`${row.id}:AM`),
+        amTemp
+          ? amTemp.durationType === "TODAY"
+            ? "TODAY"
+            : "DATE_RANGE"
+          : "PERMANENT",
+      ),
+      pm: deskPlan(
+        "PM",
+        pmTemp || assignmentByKey.get(`${row.id}:PM`),
+        pmTemp
+          ? pmTemp.durationType === "TODAY"
+            ? "TODAY"
+            : "DATE_RANGE"
+          : "PERMANENT",
+      ),
+      lastUpdatedBy: null,
+      lastUpdatedAt: null,
+    };
+  });
+
+  return { students, studentVanId };
 }
 
 export async function loadStudents(schoolId: string, day = todayKey()) {
