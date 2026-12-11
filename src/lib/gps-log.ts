@@ -25,8 +25,10 @@ import {
   todayKey,
 } from "./dates";
 import { milesBetween } from "./geocode";
+import { loadSchoolNameHttp } from "./desk-http";
 import type { LiveBusPoint } from "./onestep-gps";
-import { prisma } from "./prisma";
+import { isDatabaseConfigured, prisma } from "./prisma";
+import { supabaseAdmin } from "./supabase-admin";
 
 const REPORT_EVENTS = [
   "arrived",
@@ -69,6 +71,7 @@ export type GpsTripReportRow = {
 let tableReady: Promise<void> | null = null;
 
 export async function ensureGpsBusLogTable() {
+  if (!isDatabaseConfigured()) return;
   if (!tableReady) {
     tableReady = prisma
       .$executeRawUnsafe(
@@ -276,6 +279,7 @@ export async function scrubFalseGpsTripStamps(
   schoolId: string,
   dayKey = todayKey(),
 ) {
+  if (!isDatabaseConfigured()) return;
   await ensureGpsBusLogTable();
   type Row = {
     id: string;
@@ -567,8 +571,35 @@ export async function loadGpsArrivals(args: {
   schoolId: string;
   dayKey?: string;
 }) {
-  await ensureGpsBusLogTable();
   const day = args.dayKey || todayKey();
+  const db = supabaseAdmin();
+  if (db) {
+    const { data, error } = await db
+      .from("GpsBusLog")
+      .select(
+        "id, company, busLabel, eventType, status, miles, etaMinutes, trip, dayKey, recordedAt",
+      )
+      .eq("schoolId", args.schoolId)
+      .eq("dayKey", day)
+      .eq("eventType", "arrived")
+      .order("recordedAt", { ascending: true });
+    if (!error) {
+      return ((data || []) as unknown as Array<Record<string, unknown>>).map((row) => ({
+        id: String(row.id || ""),
+        company: String(row.company || ""),
+        busLabel: String(row.busLabel || ""),
+        eventType: String(row.eventType || ""),
+        status: String(row.status || ""),
+        miles: row.miles == null ? null : Number(row.miles),
+        etaMinutes: row.etaMinutes == null ? null : Number(row.etaMinutes),
+        trip: String(row.trip || "AM"),
+        dayKey: String(row.dayKey || day),
+        recordedAt: new Date(String(row.recordedAt)),
+      }));
+    }
+  }
+  if (!isDatabaseConfigured()) return [];
+  await ensureGpsBusLogTable();
   try {
     return await prisma.$queryRaw<GpsArrivalRow[]>`
       SELECT
@@ -586,6 +617,29 @@ export async function loadGpsArrivals(args: {
 }
 
 export async function loadGpsArrivalDays(schoolId: string, limit = 30) {
+  const db = supabaseAdmin();
+  if (db) {
+    const { data, error } = await db
+      .from("GpsBusLog")
+      .select("dayKey, eventType")
+      .eq("schoolId", schoolId)
+      .in("eventType", [...REPORT_EVENTS])
+      .order("dayKey", { ascending: false })
+      .limit(2000);
+    if (!error) {
+      const counts = new Map<string, number>();
+      for (const row of data || []) {
+        const key = String((row as { dayKey?: string }).dayKey || "");
+        if (!key) continue;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      return [...counts.entries()]
+        .sort((a, b) => b[0].localeCompare(a[0]))
+        .slice(0, limit)
+        .map(([dayKey, count]) => ({ dayKey, count }));
+    }
+  }
+  if (!isDatabaseConfigured()) return [];
   await ensureGpsBusLogTable();
   try {
     return await prisma.$queryRaw<Array<{ dayKey: string; count: number }>>`
@@ -606,16 +660,21 @@ export async function loadGpsTripReport(args: {
   schoolId: string;
   dayKey?: string;
 }): Promise<GpsTripReportRow[]> {
-  await ensureGpsBusLogTable();
   const day = args.dayKey || todayKey();
-  await scrubFalseGpsTripStamps(args.schoolId, day);
-
-  const school = await prisma.school.findUnique({
-    where: { id: args.schoolId },
-    select: { name: true },
-  });
-  const fleet = gpsReportFleet(school?.name);
-  const aimSchool = isAimSchool(school?.name);
+  const schoolName =
+    (await loadSchoolNameHttp(args.schoolId).catch(() => null))?.name ||
+    (isDatabaseConfigured()
+      ? (
+          await prisma.school
+            .findUnique({
+              where: { id: args.schoolId },
+              select: { name: true },
+            })
+            .catch(() => null)
+        )?.name
+      : null);
+  const fleet = gpsReportFleet(schoolName);
+  const aimSchool = isAimSchool(schoolName);
 
   type EventRow = {
     busLabel: string;
@@ -627,17 +686,43 @@ export async function loadGpsTripReport(args: {
     lng: number | null;
   };
   let rows: EventRow[] = [];
-  try {
-    rows = await prisma.$queryRaw<EventRow[]>`
-      SELECT "busLabel", "company", "trip", "eventType", "recordedAt", "lat", "lng"
-      FROM "GpsBusLog"
-      WHERE "schoolId" = ${args.schoolId}
-        AND "dayKey" = ${day}
-        AND "eventType" IN (${Prisma.join([...REPORT_EVENTS])})
-      ORDER BY "recordedAt" ASC
-    `;
-  } catch {
-    rows = [];
+  const db = supabaseAdmin();
+  if (db) {
+    const { data, error } = await db
+      .from("GpsBusLog")
+      .select("busLabel, company, trip, eventType, recordedAt, lat, lng")
+      .eq("schoolId", args.schoolId)
+      .eq("dayKey", day)
+      .in("eventType", [...REPORT_EVENTS])
+      .order("recordedAt", { ascending: true });
+    if (!error) {
+      rows = ((data || []) as unknown as Array<Record<string, unknown>>).map(
+        (row) => ({
+          busLabel: String(row.busLabel || ""),
+          company: String(row.company || ""),
+          trip: String(row.trip || "AM"),
+          eventType: String(row.eventType || ""),
+          recordedAt: new Date(String(row.recordedAt)),
+          lat: row.lat == null ? null : Number(row.lat),
+          lng: row.lng == null ? null : Number(row.lng),
+        }),
+      );
+    }
+  } else if (isDatabaseConfigured()) {
+    await ensureGpsBusLogTable();
+    await scrubFalseGpsTripStamps(args.schoolId, day).catch(() => undefined);
+    try {
+      rows = await prisma.$queryRaw<EventRow[]>`
+        SELECT "busLabel", "company", "trip", "eventType", "recordedAt", "lat", "lng"
+        FROM "GpsBusLog"
+        WHERE "schoolId" = ${args.schoolId}
+          AND "dayKey" = ${day}
+          AND "eventType" IN (${Prisma.join([...REPORT_EVENTS])})
+        ORDER BY "recordedAt" ASC
+      `;
+    } catch {
+      rows = [];
+    }
   }
 
   // Non-Aim schools must never show Minnehaha Aim Bus 4/5/3rd rows.

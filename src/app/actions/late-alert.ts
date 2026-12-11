@@ -55,38 +55,49 @@ export async function lateAlertPreview(input: {
     return { ok: false as const, error: "Choose how late the bus or van is." };
   }
 
-  const trips = (input.trips || ["PM"]).filter(
-    (trip): trip is Trip => trip === "AM" || trip === "PM",
-  );
-  const { ride, recipients } = await loadLateAlertRecipients({
-    schoolId: input.schoolId,
-    rideKey: input.rideKey,
-    trips,
-  });
-  if (!ride) {
-    return { ok: false as const, error: "Choose a bus or van." };
-  }
+  try {
+    const trips = (input.trips || ["PM"]).filter(
+      (trip): trip is Trip => trip === "AM" || trip === "PM",
+    );
+    const { ride, recipients } = await loadLateAlertRecipients({
+      schoolId: input.schoolId,
+      rideKey: input.rideKey,
+      trips,
+    });
+    if (!ride) {
+      return { ok: false as const, error: "Choose a bus or van." };
+    }
 
-  const familyPhones = uniqueFamilyPhones(recipients);
-  const staff = await loadLateAlertStaffPhones(input.schoolId);
-  const staffPhones = lateAlertStaffSmsNumbers(staff).filter(
-    (phone) => !familyPhones.includes(phone),
-  );
-  const totalTexts = familyPhones.length + staffPhones.length;
-  const estimatedCents = totalTexts * SMS_COST_CENTS;
-  return {
-    ok: true as const,
-    rideLabel: ride.label,
-    minutes,
-    familyCount: familyPhones.length,
-    staffCount: staffPhones.length,
-    studentCount: recipients.length,
-    preview: lateAlertSms({ rideLabel: ride.label, minutes }),
-    smsReady: false,
-    sendingEnabled: false,
-    estimatedCents,
-    estimatedCostLabel: formatSmsMoney(estimatedCents),
-  };
+    const familyPhones = uniqueFamilyPhones(recipients);
+    const staff = await loadLateAlertStaffPhones(input.schoolId).catch(() => ({
+      phone1: "",
+      phone2: "",
+    }));
+    const staffPhones = lateAlertStaffSmsNumbers(staff).filter(
+      (phone) => !familyPhones.includes(phone),
+    );
+    const totalTexts = familyPhones.length + staffPhones.length;
+    const estimatedCents = totalTexts * SMS_COST_CENTS;
+    return {
+      ok: true as const,
+      rideLabel: ride.label,
+      minutes,
+      familyCount: familyPhones.length,
+      staffCount: staffPhones.length,
+      studentCount: recipients.length,
+      preview: lateAlertSms({ rideLabel: ride.label, minutes }),
+      smsReady: false,
+      sendingEnabled: false,
+      estimatedCents,
+      estimatedCostLabel: formatSmsMoney(estimatedCents),
+    };
+  } catch (error) {
+    console.error("lateAlertPreview failed", error);
+    return {
+      ok: false as const,
+      error: "Could not load this alert. Try again.",
+    };
+  }
 }
 
 /** Never texts parents while SMS billing is not approved. */

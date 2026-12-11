@@ -45,14 +45,18 @@ export function GpsReportBoard({
   function loadDay(next: string) {
     setDayKey(next);
     start(async () => {
-      const result = await loadGpsReportDay({ schoolId, dayKey: next });
-      if (!result.ok) {
-        setError(result.error);
-        return;
+      try {
+        const result = await loadGpsReportDay({ schoolId, dayKey: next });
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        setRows(result.rows);
+        setDays(result.days);
+        setError("");
+      } catch {
+        setError("GPS report is unavailable right now.");
       }
-      setRows(result.rows);
-      setDays(result.days);
-      setError("");
     });
   }
 

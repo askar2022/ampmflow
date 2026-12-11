@@ -6,6 +6,8 @@ import { loadLateRides } from "@/lib/late-alert";
 import { loadLateAlertStaffPhones } from "@/lib/late-alert-staff";
 import { LateAlertBoard } from "./LateAlertBoard";
 
+export const dynamic = "force-dynamic";
+
 export default async function CompanyLateAlertPage({
   searchParams,
 }: {

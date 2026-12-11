@@ -74,19 +74,25 @@ export function LateAlertBoard({
     let cancelled = false;
     setError("");
     startPreview(async () => {
-      const result = await lateAlertPreview({
-        schoolId: selectedSchool,
-        rideKey,
-        minutes,
-        trips,
-      });
-      if (cancelled) return;
-      if (!result.ok) {
+      try {
+        const result = await lateAlertPreview({
+          schoolId: selectedSchool,
+          rideKey,
+          minutes,
+          trips,
+        });
+        if (cancelled) return;
+        if (!result.ok) {
+          setPreview(null);
+          setError(result.error);
+          return;
+        }
+        setPreview(result);
+      } catch {
+        if (cancelled) return;
         setPreview(null);
-        setError(result.error);
-        return;
+        setError("Could not load this alert. Try again.");
       }
-      setPreview(result);
     });
     return () => {
       cancelled = true;

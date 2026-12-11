@@ -3,6 +3,7 @@
 import { getSession } from "@/lib/auth";
 import { loadCompanySchools } from "@/lib/company-access";
 import { todayKey } from "@/lib/dates";
+import { loadSchoolNameHttp } from "@/lib/desk-http";
 import {
   formatGpsStamp,
   loadGpsArrivalDays,
@@ -11,7 +12,6 @@ import {
   recordLiveGpsBuses,
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses, onestepGpsConfigured } from "@/lib/onestep-gps";
-import { prisma } from "@/lib/prisma";
 
 async function resolveGpsSchoolId(schoolId?: string) {
   const user = await getSession();
@@ -43,10 +43,8 @@ export async function loadLiveGpsFeed(schoolId?: string) {
   const access = await resolveGpsSchoolId(schoolId);
   if (!access.ok) return access;
 
-  const school = await prisma.school.findUnique({
-    where: { id: access.schoolId },
-    select: { name: true },
-  });
+  try {
+  const school = await loadSchoolNameHttp(access.schoolId).catch(() => null);
   const feed = await fetchOneStepLiveBuses(school?.name);
   const aimSchool = Boolean(school?.name && /aim/i.test(school.name));
   if (feed.live && aimSchool) {
@@ -54,7 +52,7 @@ export async function loadLiveGpsFeed(schoolId?: string) {
       schoolId: access.schoolId,
       company: "Minnehaha",
       buses: feed.buses,
-    });
+    }).catch(() => undefined);
   }
 
   const day = todayKey();
@@ -76,6 +74,10 @@ export async function loadLiveGpsFeed(schoolId?: string) {
     })),
     arrivalDays: days,
   };
+  } catch (error) {
+    console.error("loadLiveGpsFeed failed", error);
+    return { ok: false as const, error: "Live GPS is unavailable right now." };
+  }
 }
 
 export async function loadGpsArrivalHistory(input: {
@@ -85,19 +87,31 @@ export async function loadGpsArrivalHistory(input: {
   const access = await resolveGpsSchoolId(input.schoolId);
   if (!access.ok) return access;
 
-  const arrivals = await loadGpsArrivals({
-    schoolId: access.schoolId,
-    dayKey: input.dayKey,
-  });
-  return {
-    ok: true as const,
-    dayKey: input.dayKey,
-    arrivals: arrivals.map((row) => ({
-      ...row,
-      recordedAt: row.recordedAt.toISOString(),
-      stamp: formatGpsStamp(row.recordedAt),
-    })),
-  };
+  try {
+    const arrivals = await loadGpsArrivals({
+      schoolId: access.schoolId,
+      dayKey: input.dayKey,
+    });
+    return {
+      ok: true as const,
+      dayKey: input.dayKey,
+      arrivals: arrivals.map((row) => ({
+        ...row,
+        recordedAt: row.recordedAt.toISOString(),
+        stamp: formatGpsStamp(row.recordedAt),
+      })),
+    };
+  } catch (error) {
+    console.error("loadGpsArrivalHistory failed", error);
+    return { ok: false as const, error: "GPS history is unavailable right now." };
+  }
+}
+
+function toIso(value: Date | string | null | undefined) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
 }
 
 function serializeTripRows(
@@ -105,10 +119,10 @@ function serializeTripRows(
 ) {
   return rows.map((row) => ({
     ...row,
-    firstPickupAt: row.firstPickupAt?.toISOString() || null,
-    arrivedSchoolAt: row.arrivedSchoolAt?.toISOString() || null,
-    leftSchoolAt: row.leftSchoolAt?.toISOString() || null,
-    lastStopAt: row.lastStopAt?.toISOString() || null,
+    firstPickupAt: toIso(row.firstPickupAt),
+    arrivedSchoolAt: toIso(row.arrivedSchoolAt),
+    leftSchoolAt: toIso(row.leftSchoolAt),
+    lastStopAt: toIso(row.lastStopAt),
   }));
 }
 
@@ -119,33 +133,34 @@ export async function loadGpsReportDay(input: {
   const access = await resolveGpsSchoolId(input.schoolId);
   if (!access.ok) return access;
 
-  // Refresh live positions first so Arrived school updates when Bus 5 is on campus.
-  const school = await prisma.school.findUnique({
-    where: { id: access.schoolId },
-    select: { name: true },
-  });
-  const feed = await fetchOneStepLiveBuses(school?.name);
-  const aimSchool = Boolean(school?.name && /aim/i.test(school.name));
-  if (feed.live && aimSchool) {
-    await recordLiveGpsBuses({
-      schoolId: access.schoolId,
-      company: "Minnehaha",
-      buses: feed.buses,
-    });
-  }
+  try {
+    const school = await loadSchoolNameHttp(access.schoolId).catch(() => null);
+    const feed = await fetchOneStepLiveBuses(school?.name);
+    const aimSchool = Boolean(school?.name && /aim/i.test(school.name));
+    if (feed.live && aimSchool) {
+      await recordLiveGpsBuses({
+        schoolId: access.schoolId,
+        company: "Minnehaha",
+        buses: feed.buses,
+      }).catch(() => undefined);
+    }
 
-  const [rows, days] = await Promise.all([
-    loadGpsTripReport({
-      schoolId: access.schoolId,
+    const [rows, days] = await Promise.all([
+      loadGpsTripReport({
+        schoolId: access.schoolId,
+        dayKey: input.dayKey,
+      }),
+      loadGpsArrivalDays(access.schoolId),
+    ]);
+
+    return {
+      ok: true as const,
       dayKey: input.dayKey,
-    }),
-    loadGpsArrivalDays(access.schoolId),
-  ]);
-
-  return {
-    ok: true as const,
-    dayKey: input.dayKey,
-    rows: serializeTripRows(rows),
-    days,
-  };
+      rows: serializeTripRows(rows),
+      days,
+    };
+  } catch (error) {
+    console.error("loadGpsReportDay failed", error);
+    return { ok: false as const, error: "GPS report is unavailable right now." };
+  }
 }

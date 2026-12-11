@@ -1,10 +1,10 @@
 import { AIM_FLEET_LABELS, isAimSchool } from "./aim-fleet";
-import { loadSchoolNameHttp } from "./desk-http";
+import { loadSchoolNameHttp, loadVehiclesHttp } from "./desk-http";
 import { loadVehicles } from "./gate";
 import { isDatabaseConfigured, prisma } from "./prisma";
 import { companyFleetForSchool } from "./school-fleet";
 import { parentSmsNumbers } from "./sms";
-import { loadStudents } from "./transportation";
+import { loadDeskStudents } from "./transportation";
 import type { PlanSnapshot, Trip } from "./types";
 
 export type LateRide = {
@@ -217,22 +217,28 @@ export async function loadLateAlertRecipients(args: {
     return { ride: null as LateRide | null, recipients: [] as LateAlertRecipient[] };
   }
 
-  const [students, rides] = await Promise.all([
-    loadStudents(args.schoolId),
-    loadLateRides(args.schoolId),
+  const [desk, rides, vehicles] = await Promise.all([
+    loadDeskStudents(args.schoolId, undefined, { take: 1000 }).catch(() => ({
+      students: [],
+      studentVanId: {} as Record<string, string>,
+    })),
+    loadLateRides(args.schoolId).catch(() => [] as LateRide[]),
+    loadVehiclesHttp(args.schoolId).catch(() => null),
   ]);
+  const students = desk.students;
   const ride = rides.find((item) => item.key === args.rideKey) || null;
   if (!ride) {
     return { ride: null, recipients: [] as LateAlertRecipient[] };
   }
 
+  const vehicleById = new Map(
+    (vehicles || []).map((row) => [row.id, row.name] as const),
+  );
   const vehicleName = new Map(
-    (
-      await prisma.student.findMany({
-        where: { schoolId: args.schoolId, active: true, vehicleId: { not: null } },
-        select: { id: true, vehicle: { select: { name: true } } },
-      })
-    ).map((row) => [row.id, row.vehicle?.name || ""]),
+    Object.entries(desk.studentVanId).map(([id, vanId]) => [
+      id,
+      vehicleById.get(vanId) || "",
+    ]),
   );
 
   const recipients: LateAlertRecipient[] = [];

@@ -12,6 +12,8 @@ import {
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses } from "@/lib/onestep-gps";
 
+export const dynamic = "force-dynamic";
+
 export default async function CompanyGpsReportPage({
   searchParams,
 }: {
@@ -84,13 +86,20 @@ export default async function CompanyGpsReportPage({
       schoolId={selected.id}
       initialDayKey={day}
       initialDays={days}
-      initialRows={rows.map((row) => ({
-        ...row,
-        firstPickupAt: row.firstPickupAt?.toISOString() || null,
-        arrivedSchoolAt: row.arrivedSchoolAt?.toISOString() || null,
-        leftSchoolAt: row.leftSchoolAt?.toISOString() || null,
-        lastStopAt: row.lastStopAt?.toISOString() || null,
-      }))}
+      initialRows={rows.map((row) => {
+        const iso = (value: Date | string | null | undefined) => {
+          if (!value) return null;
+          const date = value instanceof Date ? value : new Date(value);
+          return Number.isNaN(date.getTime()) ? null : date.toISOString();
+        };
+        return {
+          ...row,
+          firstPickupAt: iso(row.firstPickupAt),
+          arrivedSchoolAt: iso(row.arrivedSchoolAt),
+          leftSchoolAt: iso(row.leftSchoolAt),
+          lastStopAt: iso(row.lastStopAt),
+        };
+      })}
     />
   );
 }
