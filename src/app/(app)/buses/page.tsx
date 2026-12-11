@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getSession } from "@/lib/auth";
 import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
+import { withRetry } from "@/lib/retry";
 import { getSchoolIdentityById } from "@/lib/school";
 import { ImportForm } from "../students/import/ImportForm";
 import { ClearRoster } from "./ClearRoster";
@@ -25,17 +26,19 @@ export default async function RosterPage() {
   }> = [];
   let school: Awaited<ReturnType<typeof getSchoolIdentityById>> = null;
   try {
-    [students, archived, school] = await Promise.all([
-    prisma.student.count({
-      where: { schoolId: session.schoolId, active: true },
-    }),
-    prisma.student.findMany({
-      where: { schoolId: session.schoolId, active: false },
-      select: { id: true, firstName: true, lastName: true, grade: true },
-      orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-    }),
-    getSchoolIdentityById(session.schoolId),
-    ]);
+    students = await withRetry(() =>
+      prisma.student.count({
+        where: { schoolId: session.schoolId, active: true },
+      }),
+    );
+    archived = await prisma.student
+      .findMany({
+        where: { schoolId: session.schoolId, active: false },
+        select: { id: true, firstName: true, lastName: true, grade: true },
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      })
+      .catch(() => []);
+    school = await getSchoolIdentityById(session.schoolId);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
     return <PageBusy title="Roster is busy" href="/buses" />;

@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { RequestRecordTable } from "@/components/RequestRecordTable";
+import { withRetry } from "@/lib/retry";
 import { loadSchoolOpenRequests } from "@/lib/school-open-requests";
 
 export default async function ChangesPage() {
@@ -11,7 +12,7 @@ export default async function ChangesPage() {
 
   let open: Awaited<ReturnType<typeof loadSchoolOpenRequests>> = [];
   try {
-    open = await loadSchoolOpenRequests(session.schoolId);
+    open = await withRetry(() => loadSchoolOpenRequests(session.schoolId));
   } catch (error) {
     if (isNextNavigation(error)) throw error;
     return <PageBusy title="Open requests are busy" href="/changes" />;

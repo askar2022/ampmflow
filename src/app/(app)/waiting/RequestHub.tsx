@@ -1,8 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect } from "react";
 
 const CHOICES = [
   {
@@ -23,14 +21,6 @@ const CHOICES = [
 ] as const;
 
 export function RequestHub() {
-  const router = useRouter();
-
-  useEffect(() => {
-    for (const choice of CHOICES) {
-      router.prefetch(choice.href);
-    }
-  }, [router]);
-
   return (
     <div className="space-y-6">
       <div>
@@ -46,7 +36,7 @@ export function RequestHub() {
           <Link
             key={choice.href}
             href={choice.href}
-            prefetch
+            prefetch={false}
             className="rounded-2xl border border-line bg-card p-5 shadow-sm transition hover:border-navy/30 hover:shadow-md"
           >
             <h2 className="font-serif text-2xl text-navy">{choice.title}</h2>

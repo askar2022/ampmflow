@@ -11,6 +11,7 @@ import {
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses } from "@/lib/onestep-gps";
 import { prisma } from "@/lib/prisma";
+import { withRetry } from "@/lib/retry";
 import { AnalyticsBoard } from "./AnalyticsBoard";
 
 export default async function AnalyticsPage() {
@@ -30,19 +31,22 @@ export default async function AnalyticsPage() {
   let gpsRows: Awaited<ReturnType<typeof loadGpsTripReport>> = [];
   let gpsDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
   try {
-    [school, data, gpsRows, gpsDays] = await Promise.all([
+    school = await withRetry(() =>
       prisma.school.findUnique({
         where: { id: session.schoolId },
         select: { name: true },
       }),
-      loadCoordinatorAnalytics(session.schoolId),
-      loadGpsTripReport({ schoolId: session.schoolId, dayKey: day }),
-      loadGpsArrivalDays(session.schoolId),
-    ]);
+    );
+    data = await withRetry(() => loadCoordinatorAnalytics(session.schoolId));
   } catch (error) {
     if (isNextNavigation(error)) throw error;
     return <PageBusy title="Analytics is busy" href="/analytics" />;
   }
+  gpsRows = await loadGpsTripReport({
+    schoolId: session.schoolId,
+    dayKey: day,
+  }).catch(() => []);
+  gpsDays = await loadGpsArrivalDays(session.schoolId).catch(() => []);
 
   const aimSchool = Boolean(school?.name && /aim/i.test(school.name));
   // GPS snapshot is optional for Analytics — never block the page on OneStep.

@@ -11,6 +11,7 @@ import {
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses } from "@/lib/onestep-gps";
 import { prisma } from "@/lib/prisma";
+import { withRetry } from "@/lib/retry";
 
 export default async function LiveGpsPage() {
   const session = await getSession();
@@ -22,23 +23,28 @@ export default async function LiveGpsPage() {
   let arrivals: Awaited<ReturnType<typeof loadGpsArrivals>> = [];
   let arrivalDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
   try {
-    [school, routes, arrivals, arrivalDays] = await Promise.all([
-    prisma.school.findUnique({
-      where: { id: session.schoolId },
-      select: { name: true },
-    }),
-    prisma.busRoute.findMany({
-      where: { schoolId: session.schoolId },
-      select: { number: true },
-      orderBy: { number: "asc" },
-    }),
-    loadGpsArrivals({ schoolId: session.schoolId, dayKey: day }),
-    loadGpsArrivalDays(session.schoolId),
-    ]);
+    school = await withRetry(() =>
+      prisma.school.findUnique({
+        where: { id: session.schoolId },
+        select: { name: true },
+      }),
+    );
   } catch (error) {
     if (isNextNavigation(error)) throw error;
     return <PageBusy title="Live GPS is busy" href="/gps" />;
   }
+  routes = await prisma.busRoute
+    .findMany({
+      where: { schoolId: session.schoolId },
+      select: { number: true },
+      orderBy: { number: "asc" },
+    })
+    .catch(() => []);
+  arrivals = await loadGpsArrivals({
+    schoolId: session.schoolId,
+    dayKey: day,
+  }).catch(() => []);
+  arrivalDays = await loadGpsArrivalDays(session.schoolId).catch(() => []);
 
   const feed = await fetchOneStepLiveBuses(school?.name).catch(() => ({
     configured: false,

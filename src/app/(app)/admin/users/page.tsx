@@ -12,6 +12,7 @@ import {
 } from "@/lib/ops-change-emails";
 import { opsChangesClockLabel } from "@/lib/policy";
 import { PLATFORM_ADMIN_EMAIL } from "@/lib/platform";
+import { withRetry } from "@/lib/retry";
 import { PENDING_ROLE } from "@/lib/types";
 import { FridayTestEmail } from "@/app/(app)/analytics/FridayTestEmail";
 import { AddUserFields } from "./AddUserFields";
@@ -37,21 +38,27 @@ export default async function UsersPage() {
       ]
     | null = null;
   try {
-    loaded = await Promise.all([
+    const users = await withRetry(() =>
       prisma.user.findMany({
         where: { schoolId: session.schoolId },
         include: { teacher: true },
         orderBy: { name: "asc" },
       }),
-      prisma.teacher.findMany({
+    );
+    const teachers = await prisma.teacher
+      .findMany({
         where: { schoolId: session.schoolId },
         include: { classroom: true },
         orderBy: { name: "asc" },
-      }),
-      loadSavedOpsEmails(session.schoolId),
-      loadLeadershipEmails(session.schoolId),
-      lastOpsChangeEmail(session.schoolId),
-    ]);
+      })
+      .catch(() => []);
+    loaded = [
+      users,
+      teachers,
+      await loadSavedOpsEmails(session.schoolId).catch(() => []),
+      await loadLeadershipEmails(session.schoolId).catch(() => []),
+      await lastOpsChangeEmail(session.schoolId).catch(() => null),
+    ];
   } catch (error) {
     if (isNextNavigation(error)) throw error;
     return <PageBusy title="Users is busy" href="/admin/users" />;

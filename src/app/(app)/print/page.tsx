@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { getSession } from "@/lib/auth";
 import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { loadPrintDriverLists } from "@/lib/ridership";
+import { withRetry } from "@/lib/retry";
 import { DriverLists } from "./DriverLists";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 async function SchoolPrintLists({ schoolId }: { schoolId: string }) {
   let lists: Awaited<ReturnType<typeof loadPrintDriverLists>>;
   try {
-    lists = await loadPrintDriverLists(schoolId);
+    lists = await withRetry(() => loadPrintDriverLists(schoolId));
   } catch (error) {
     if (isNextNavigation(error)) throw error;
     return <PageBusy title="Print list is busy" href="/print" />;
