@@ -52,10 +52,6 @@ function monthRange() {
   return { start: `${today.slice(0, 7)}-01`, end: today };
 }
 
-function isRouteRequest(title: string) {
-  return /request for route/i.test(title);
-}
-
 function sortCounts(rows: VehicleRiderCount[]) {
   return [...rows].sort((a, b) => {
     if (b.riders !== a.riders) return b.riders - a.riders;
@@ -119,23 +115,56 @@ async function loadVehicleCounts(schoolId: string, vans: Array<{ id: string; nam
   return { busCounts, vanCounts };
 }
 
-async function countRequests(
+async function countRequestKinds(
   schoolId: string,
   start: string,
   end: string,
-  kind: "change" | "request",
 ) {
   const bounds = schoolDayBounds(start, end);
-  const rows = await prisma.changeRequest.findMany({
-    where: {
-      schoolId,
-      createdAt: { gte: bounds.start, lte: bounds.end },
-    },
-    select: { title: true },
-  });
-  return rows.filter((row) =>
-    kind === "request" ? isRouteRequest(row.title) : !isRouteRequest(row.title),
-  ).length;
+  const rows = await prisma.$queryRaw<
+    Array<{ kind: string; count: number }>
+  >`
+    SELECT
+      CASE
+        WHEN "title" ILIKE ${"%request for route%"} THEN 'request'
+        ELSE 'change'
+      END AS kind,
+      COUNT(*)::int AS count
+    FROM "ChangeRequest"
+    WHERE "schoolId" = ${schoolId}
+      AND "createdAt" >= ${bounds.start}
+      AND "createdAt" <= ${bounds.end}
+    GROUP BY 1
+  `;
+  return {
+    changes: rows.find((row) => row.kind === "change")?.count ?? 0,
+    requests: rows.find((row) => row.kind === "request")?.count ?? 0,
+  };
+}
+
+async function countRequestsByWeek(
+  schoolId: string,
+  start: string,
+  end: string,
+) {
+  const bounds = schoolDayBounds(start, end);
+  return prisma.$queryRaw<
+    Array<{ week_start: string; changes: number; requests: number }>
+  >`
+    SELECT
+      to_char(date_trunc('week', "createdAt"), 'YYYY-MM-DD') AS week_start,
+      COUNT(*) FILTER (
+        WHERE "title" NOT ILIKE ${"%request for route%"}
+      )::int AS changes,
+      COUNT(*) FILTER (
+        WHERE "title" ILIKE ${"%request for route%"}
+      )::int AS requests
+    FROM "ChangeRequest"
+    WHERE "schoolId" = ${schoolId}
+      AND "createdAt" >= ${bounds.start}
+      AND "createdAt" <= ${bounds.end}
+    GROUP BY 1
+  `;
 }
 
 export async function loadCoordinatorAnalytics(
@@ -159,11 +188,9 @@ export async function loadCoordinatorAnalytics(
     vanRiders,
     waiting,
     pendingRequests,
-    changesWeek,
-    changesMonth,
-    requestsWeek,
-    requestsMonth,
-    weekCounts,
+    weekKinds,
+    monthKinds,
+    weekRows,
   ] = await Promise.all([
     prisma.student.count({ where: { schoolId, active: true } }),
     prisma.busRoute.findMany({
@@ -193,19 +220,30 @@ export async function loadCoordinatorAnalytics(
     prisma.changeRequest.count({
       where: { schoolId, status: "PENDING" },
     }),
-    countRequests(schoolId, thisWeek.start, thisWeek.end, "change"),
-    countRequests(schoolId, month.start, month.end, "change"),
-    countRequests(schoolId, thisWeek.start, thisWeek.end, "request"),
-    countRequests(schoolId, month.start, month.end, "request"),
-    Promise.all(
-      weekWindows.map(async (window) => ({
-        ...window,
-        label: format(parseISO(window.start), "MMM d"),
-        changes: await countRequests(schoolId, window.start, window.end, "change"),
-        requests: await countRequests(schoolId, window.start, window.end, "request"),
-      })),
+    countRequestKinds(schoolId, thisWeek.start, thisWeek.end),
+    countRequestKinds(schoolId, month.start, month.end),
+    countRequestsByWeek(
+      schoolId,
+      weekWindows[0].start,
+      weekWindows[weekWindows.length - 1].end,
     ),
   ]);
+  const weekByStart = new Map(
+    weekRows.map((row) => [row.week_start, row]),
+  );
+  const weekCounts = weekWindows.map((window) => {
+    const match = weekByStart.get(window.start);
+    return {
+      ...window,
+      label: format(parseISO(window.start), "MMM d"),
+      changes: match?.changes ?? 0,
+      requests: match?.requests ?? 0,
+    };
+  });
+  const changesWeek = weekKinds.changes;
+  const requestsWeek = weekKinds.requests;
+  const changesMonth = monthKinds.changes;
+  const requestsMonth = monthKinds.requests;
 
   const vanList = aimSchool
     ? []

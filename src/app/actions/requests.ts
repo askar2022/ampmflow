@@ -7,6 +7,7 @@ import { notifyCoordinators, writeAudit } from "@/lib/audit";
 import { updateTransportation } from "@/app/actions/transportation";
 import type { Destination, TransportType, Trip } from "@/lib/types";
 import { requestDedupeKey } from "@/lib/request-dedupe";
+import { userCanAccessSchool } from "@/lib/tenancy";
 
 function callerLabel(caller: string) {
   if (caller === "SCHOOL_TO_COMPANY") return "School to bus company";
@@ -72,6 +73,7 @@ function allowedCaller(caller: string) {
 }
 
 async function applyTodayPlan(args: {
+  schoolId: string;
   studentId: string;
   trip: Trip;
   changeTo: TransportType;
@@ -83,6 +85,7 @@ async function applyTodayPlan(args: {
   if (args.changeTo === "BUS" && args.busNumber) {
     const route = await prisma.busRoute.findFirst({
       where: {
+        schoolId: args.schoolId,
         number: args.busNumber.replace(/^Bus\s+/i, ""),
         trip: args.trip,
       },
@@ -167,6 +170,7 @@ async function upsertStudentHomeAddress(
 }
 
 async function applyCompanyReport(args: {
+  schoolId: string;
   studentId: string;
   companyNeed?: string;
   daycareName?: string;
@@ -185,7 +189,7 @@ async function applyCompanyReport(args: {
         : "DAYCARE";
   if (need === "DAYCARE" && args.daycareName) {
     await upsertStudentDaycare(
-      user.schoolId,
+      args.schoolId,
       args.studentId,
       args.daycareName,
       args.daycareAddress,
@@ -193,7 +197,7 @@ async function applyCompanyReport(args: {
   }
   if (need === "MOVE" && args.homeAddress) {
     await upsertStudentHomeAddress(
-      user.schoolId,
+      args.schoolId,
       args.studentId,
       args.homeAddress,
     );
@@ -203,6 +207,7 @@ async function applyCompanyReport(args: {
   if (args.busNumber) {
     const route = await prisma.busRoute.findFirst({
       where: {
+        schoolId: args.schoolId,
         number: args.busNumber.replace(/^Bus\s+/i, ""),
         trip: "PM",
       },
@@ -380,6 +385,7 @@ export async function createChangeRequest(
   try {
     if (isTodayChange && canApplyTodayRide && studentId) {
       await applyTodayPlan({
+        schoolId: user.schoolId,
         studentId,
         trip,
         changeTo: planType(changeTo),
@@ -391,6 +397,7 @@ export async function createChangeRequest(
 
     if (isCompanyReport && canRecordCompanyReport && studentId) {
       await applyCompanyReport({
+        schoolId: user.schoolId,
         studentId,
         companyNeed,
         daycareName,
@@ -435,6 +442,9 @@ export async function reviewRequest(
 
   const existing = await prisma.changeRequest.findUnique({ where: { id } });
   if (!existing) return { ok: false, error: "Request not found." };
+  if (!(await userCanAccessSchool(user, existing.schoolId))) {
+    return { ok: false, error: "Request not found." };
+  }
 
   const nextStatus =
     user.role === "BUS_COMPANY" ? "COMPLETED" : status;
@@ -478,6 +488,7 @@ export async function reviewRequest(
     }
     if (payload.kind === "TODAY_CHANGE" && payload.changeTo) {
       await applyTodayPlan({
+        schoolId: existing.schoolId,
         studentId: existing.studentId,
         trip: (payload.trip || existing.trip || "PM") as Trip,
         changeTo: planType(payload.changeTo),
@@ -488,6 +499,7 @@ export async function reviewRequest(
     }
     if (payload.kind === "COMPANY_REPORT" || payload.kind === "PM_COMPANY") {
       await applyCompanyReport({
+        schoolId: existing.schoolId,
         studentId: existing.studentId,
         companyNeed: payload.companyNeed || payload.changeTo || "DAYCARE",
         daycareName: payload.daycareName,
@@ -501,6 +513,7 @@ export async function reviewRequest(
 
   await writeAudit({
     user,
+    schoolId: existing.schoolId,
     studentId: existing.studentId,
     action: `REQUEST_${nextStatus}`,
     trip: existing.trip,
@@ -534,6 +547,14 @@ export async function assignBusFromCompany(formData: FormData): Promise<void> {
     return;
   }
 
+  const existing = await prisma.changeRequest.findUnique({
+    where: { id: requestId },
+    select: { id: true, schoolId: true },
+  });
+  if (!existing || !(await userCanAccessSchool(user, existing.schoolId))) {
+    return;
+  }
+
   await prisma.changeRequest.update({
     where: { id: requestId },
     data: {
@@ -545,7 +566,7 @@ export async function assignBusFromCompany(formData: FormData): Promise<void> {
   });
 
   await notifyCoordinators(
-    user.schoolId,
+    existing.schoolId,
     "Bus company proposed an assignment",
     `${user.name} proposed Bus ${busNumber}. Review and approve before it becomes final.`,
   );

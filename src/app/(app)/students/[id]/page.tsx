@@ -26,7 +26,7 @@ export default async function StudentPage({
   if (!session) return null;
   const { id } = await params;
   const loaded = await loadStudent(id);
-  if (!loaded) notFound();
+  if (!loaded || loaded.record.schoolId !== session.schoolId) notFound();
   const { effective: student, record } = loaded;
 
   const audits = await prisma.auditLog.findMany({

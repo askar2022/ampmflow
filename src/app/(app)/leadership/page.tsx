@@ -7,7 +7,7 @@ export default async function LeadershipPage() {
   const session = await getSession();
   if (!session) return null;
   const stats = await leadershipStats(session.schoolId);
-  const checkIns = await loadCheckInSummary(session.schoolId);
+  const checkIns = await loadCheckInSummary(session.schoolId, stats.students);
   const checkInText = checkInReportText(checkIns);
 
   return (

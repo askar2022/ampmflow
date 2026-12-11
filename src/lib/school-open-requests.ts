@@ -1,4 +1,4 @@
-import { formatDateTime } from "./dates";
+import { formatDateTime, todayKey } from "./dates";
 import {
   daycareScheduleLines,
   daycareScheduleSummary,
@@ -268,24 +268,36 @@ export async function loadSchoolOpenRequests(
   const studentInclude = {
     classroom: {
       include: {
-        teachers: { select: { id: true, name: true, email: true } },
+        teachers: { select: { id: true, name: true, email: true }, take: 1 },
       },
     },
-    homeAddress: true,
-    daycare: { include: { address: true } },
+    homeAddress: {
+      select: { line1: true, city: true, state: true, zip: true },
+    },
+    daycare: {
+      select: {
+        name: true,
+        phone: true,
+        address: { select: { line1: true, city: true, state: true, zip: true } },
+      },
+    },
     assignments: {
       include: {
-        busRoute: { select: { number: true, loadingLocation: true } },
+        busRoute: { select: { number: true } },
         daycare: { select: { name: true } },
-        customAddress: true,
+        customAddress: { select: { line1: true } },
       },
     },
     tempChanges: {
-      where: { undone: false, status: "APPROVED" },
+      where: {
+        undone: false,
+        status: "APPROVED",
+        endDate: { gte: todayKey() },
+      },
       include: {
-        busRoute: { select: { number: true, loadingLocation: true } },
+        busRoute: { select: { number: true } },
         daycare: { select: { name: true } },
-        customAddress: true,
+        customAddress: { select: { line1: true } },
       },
     },
   } as const;
@@ -300,7 +312,10 @@ export async function loadSchoolOpenRequests(
   const byStudentId = new Map<string, EffectiveStudent>();
   for (const row of studentRows) {
     try {
-      byStudentId.set(row.id, toEffective(row));
+      byStudentId.set(
+        row.id,
+        toEffective(row as unknown as Parameters<typeof toEffective>[0]),
+      );
     } catch {
       // Skip a bad roster row.
     }
@@ -344,7 +359,10 @@ export async function loadSchoolOpenRequests(
     });
     for (const row of extra) {
       try {
-        byStudentId.set(row.id, toEffective(row));
+        byStudentId.set(
+        row.id,
+        toEffective(row as unknown as Parameters<typeof toEffective>[0]),
+      );
       } catch {
         // skip
       }

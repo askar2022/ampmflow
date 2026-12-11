@@ -226,7 +226,9 @@ export async function setRegularPlan(input: {
   if (!user || error) return { ok: false as const, error: error || "Unauthorized" };
 
   const loaded = await loadStudent(input.studentId);
-  if (!loaded) return { ok: false as const, error: "Student not found." };
+  if (!loaded || loaded.record.schoolId !== user.schoolId) {
+    return { ok: false as const, error: "Student not found." };
+  }
 
   const ids = [input.studentId];
   if (input.applyFamily) {

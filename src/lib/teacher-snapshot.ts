@@ -18,7 +18,7 @@ import {
 } from "./policy";
 import { prisma } from "./prisma";
 import { groupByTeacher, stamp } from "./reports";
-import { loadStudents } from "./transportation";
+import { loadDeskStudents, loadStudents } from "./transportation";
 import type { EffectiveStudent } from "./types";
 
 const SNAPSHOT_WINDOW_MINUTES = 45;
@@ -207,9 +207,15 @@ async function loadTeacherContacts(schoolId: string) {
   }));
 }
 
-export async function teacherEmailPlan(schoolId: string, onlyGroup?: string) {
+export async function teacherEmailPlan(
+  schoolId: string,
+  onlyGroup?: string,
+  roster?: EffectiveStudent[],
+) {
   const [students, teachers] = await Promise.all([
-    loadStudents(schoolId),
+    roster
+      ? Promise.resolve(roster)
+      : loadDeskStudents(schoolId).then((desk) => desk.students),
     loadTeacherContacts(schoolId),
   ]);
   const ready: { name: string; email: string }[] = [];

@@ -7,7 +7,8 @@ import { getSession } from "@/lib/auth";
 import { notifyCoordinators, writeAudit } from "@/lib/audit";
 import { formatTime, todayKey } from "@/lib/dates";
 import { geocodeAndSaveAddress } from "@/lib/geocode";
-import { loadStudent, resolveTrip, addressHasNoRoute } from "@/lib/transportation";
+import { resolveTrip, addressHasNoRoute } from "@/lib/transportation";
+import { loadAccessibleStudent } from "@/lib/tenancy";
 import { canRecordChange, isAfterDeadline, isAfterSnapshot } from "@/lib/policy";
 import { planSummary } from "@/lib/format";
 import type { Destination, DurationType, TransportType, Trip } from "@/lib/types";
@@ -56,7 +57,7 @@ export async function updateTransportation(
   const { user, error } = await requireRecorder(input.duration);
   if (!user || error) return { ok: false, error: error || "Unauthorized" };
 
-  const loaded = await loadStudent(input.studentId);
+  const loaded = await loadAccessibleStudent(user, input.studentId);
   if (!loaded) return { ok: false, error: "Student not found." };
 
   if (input.duration === "PERMANENT" && !input.confirmPermanent) {
@@ -69,7 +70,9 @@ export async function updateTransportation(
   const warnings: string[] = [];
   const busNumber = input.busRouteId
     ? (
-        await prisma.busRoute.findUnique({ where: { id: input.busRouteId } })
+        await prisma.busRoute.findFirst({
+          where: { id: input.busRouteId, schoolId: loaded.record.schoolId },
+        })
       )?.number
     : null;
 
@@ -320,8 +323,15 @@ export async function undoLastChange(studentId: string): Promise<UpdateResult> {
     return { ok: false, error: "Only an admin or bus coordinator can undo a change." };
   }
 
+  const owned = await loadAccessibleStudent(user, studentId);
+  if (!owned) return { ok: false, error: "Student not found." };
+
   const last = await prisma.auditLog.findFirst({
-    where: { studentId, action: { in: ["UPDATE_PERMANENT", "CREATE_TEMPORARY"] } },
+    where: {
+      studentId,
+      schoolId: owned.record.schoolId,
+      action: { in: ["UPDATE_PERMANENT", "CREATE_TEMPORARY"] },
+    },
     orderBy: { createdAt: "desc" },
   });
   if (!last || !last.trip) {
@@ -386,7 +396,7 @@ export async function undoLastChange(studentId: string): Promise<UpdateResult> {
     });
   }
 
-  const refreshed = await loadStudent(studentId);
+  const refreshed = await loadAccessibleStudent(user, studentId);
   await writeAudit({
     user,
     studentId,

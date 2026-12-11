@@ -151,8 +151,9 @@ export type CheckInBusSummary = {
 
 export async function loadCheckInSummary(
   schoolId: string,
+  roster?: Awaited<ReturnType<typeof loadStudents>>,
 ): Promise<CheckInBusSummary[]> {
-  const rows = await loadCheckIns(schoolId);
+  const rows = await loadCheckIns(schoolId, undefined, roster);
   const byBus = new Map<string, typeof rows>();
   for (const row of rows) {
     const number = row.student.pm.busNumber || "No bus yet";
@@ -191,11 +192,17 @@ export async function loadCheckInSummary(
     });
 }
 
-export async function loadCheckIns(schoolId: string, busNumber?: string) {
-  const students = (await loadStudents(schoolId)).filter((student) => {
-    if (!busNumber) return student.pm.type === "BUS" && student.pm.busNumber;
-    return student.pm.busNumber === busNumber;
-  });
+export async function loadCheckIns(
+  schoolId: string,
+  busNumber?: string,
+  roster?: Awaited<ReturnType<typeof loadStudents>>,
+) {
+  const students = (roster ?? (await loadStudents(schoolId))).filter(
+    (student) => {
+      if (!busNumber) return student.pm.type === "BUS" && student.pm.busNumber;
+      return student.pm.busNumber === busNumber;
+    },
+  );
   return attachCheckIns(schoolId, students);
 }
 

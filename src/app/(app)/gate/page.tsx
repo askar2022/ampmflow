@@ -2,13 +2,11 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { formatLongDate, schoolNow } from "@/lib/dates";
 import {
-  ensureGateTables,
   lastUpdatedStamp,
   loadGateRoster,
   loadImportSummary,
 } from "@/lib/gate";
 import { listBusNumbers } from "@/app/actions/plans";
-import { loadDeskStudents } from "@/lib/transportation";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { GateBoard } from "./GateBoard";
 
@@ -25,11 +23,9 @@ export default async function GatePage() {
     redirect("/dashboard");
   }
 
-  await ensureGateTables();
-  const [students, importSummary, plans, listed] = await Promise.all([
+  const [students, importSummary, listed] = await Promise.all([
     loadGateRoster(session.schoolId),
     loadImportSummary(session.schoolId),
-    loadDeskStudents(session.schoolId).then((desk) => desk.students),
     listBusNumbers(session.schoolId),
   ]);
 
@@ -41,14 +37,13 @@ export default async function GatePage() {
           <span> · {formatLongDate(schoolNow())}</span>
         </h1>
         <div className="no-print">
-          <LiveRefresh seconds={8} compact />
+          <LiveRefresh seconds={20} compact />
         </div>
       </div>
       <GateBoard
         students={students}
         lastUpdated={lastUpdatedStamp(students)}
         importSummary={importSummary}
-        plans={plans}
         buses={listed.numbers}
         allowPermanent={
           session.role === "ADMINISTRATOR" || session.role === "COORDINATOR"

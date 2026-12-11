@@ -1,3 +1,4 @@
+import { todayKey } from "./dates";
 import { prisma } from "./prisma";
 import { isWaitingRide } from "./format";
 import { toEffective } from "./transportation";
@@ -81,21 +82,21 @@ const studentInclude = {
   },
   assignments: {
     include: {
-      busRoute: { select: { number: true, loadingLocation: true } },
+      busRoute: { select: { number: true } },
       daycare: { select: { name: true } },
-      customAddress: {
-        select: { line1: true, city: true, state: true, zip: true },
-      },
+      customAddress: { select: { line1: true } },
     },
   },
   tempChanges: {
-    where: { undone: false, status: "APPROVED" },
+    where: {
+      undone: false,
+      status: "APPROVED",
+      endDate: { gte: todayKey() },
+    },
     include: {
-      busRoute: { select: { number: true, loadingLocation: true } },
+      busRoute: { select: { number: true } },
       daycare: { select: { name: true } },
-      customAddress: {
-        select: { line1: true, city: true, state: true, zip: true },
-      },
+      customAddress: { select: { line1: true } },
     },
   },
 } as const;
@@ -139,7 +140,7 @@ export async function loadCompanyOpenRequests(
     take: 250,
   })) as OpenRequestRow[];
 
-  const unresolved = openRequests.filter((row) => !row.studentId);
+  const unresolved = openRequests.filter((row) => !row.studentId).slice(0, 25);
   if (unresolved.length) {
     await Promise.all(
       unresolved.map(async (row) => {

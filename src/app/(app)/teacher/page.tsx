@@ -16,16 +16,23 @@ export default async function TeacherPage() {
   let heading = "School dismissal list";
   let events: Awaited<ReturnType<typeof loadChangeEvents>> = [];
   try {
-    students = (await loadDeskStudents(session.schoolId)).students;
     if (session.teacherId) {
       const teacher = await prisma.teacher.findUnique({
         where: { id: session.teacherId },
         include: { classroom: true },
       });
       if (teacher) {
-        students = students.filter((s) => s.classroomId === teacher.classroomId);
+        students = (
+          await loadDeskStudents(session.schoolId, undefined, {
+            classroomId: teacher.classroomId,
+          })
+        ).students;
         heading = `${teacher.name} · ${teacher.classroom.name}`;
+      } else {
+        students = (await loadDeskStudents(session.schoolId)).students;
       }
+    } else {
+      students = (await loadDeskStudents(session.schoolId)).students;
     }
     events = await loadChangeEvents(session.schoolId);
   } catch (error) {

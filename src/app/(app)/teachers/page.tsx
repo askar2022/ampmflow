@@ -32,7 +32,7 @@ export default async function TeachersPage() {
   const canEmail =
     session.role === "COORDINATOR" || session.role === "ADMINISTRATOR";
   const emailPlan = canEmail
-    ? await teacherEmailPlan(session.schoolId)
+    ? await teacherEmailPlan(session.schoolId, undefined, students)
     : { ready: [], missing: [] };
 
   return (

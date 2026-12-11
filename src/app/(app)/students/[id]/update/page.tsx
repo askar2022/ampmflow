@@ -21,7 +21,7 @@ export default async function UpdatePage({
   }
   const { id } = await params;
   const loaded = await loadStudent(id);
-  if (!loaded) notFound();
+  if (!loaded || loaded.record.schoolId !== session.schoolId) notFound();
 
   const routes = await prisma.busRoute.findMany({
     where: { schoolId: session.schoolId },

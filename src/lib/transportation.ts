@@ -100,50 +100,6 @@ const studentInclude = {
   },
 } as const;
 
-/** Front Desk / lists — skip expired temp changes so roster queries stay small. */
-function deskStudentInclude(day: string) {
-  return {
-    classroom: {
-      include: {
-        teachers: { select: { id: true, name: true, email: true }, take: 1 },
-      },
-    },
-    homeAddress: {
-      select: { line1: true, city: true, state: true, zip: true },
-    },
-    daycare: {
-      select: {
-        name: true,
-        phone: true,
-        address: { select: { line1: true, city: true, state: true, zip: true } },
-      },
-    },
-    assignments: {
-      include: {
-        busRoute: { select: { number: true, loadingLocation: true } },
-        daycare: { select: { name: true } },
-        customAddress: {
-          select: { line1: true, city: true, state: true, zip: true },
-        },
-      },
-    },
-    tempChanges: {
-      where: {
-        undone: false,
-        status: "APPROVED",
-        endDate: { gte: day },
-      },
-      include: {
-        busRoute: { select: { number: true, loadingLocation: true } },
-        daycare: { select: { name: true } },
-        customAddress: {
-          select: { line1: true, city: true, state: true, zip: true },
-        },
-      },
-    },
-  } as const;
-}
-
 export type StudentRecord = Awaited<
   ReturnType<typeof prisma.student.findFirst<{ include: typeof studentInclude }>>
 >;
@@ -303,21 +259,24 @@ export function toEffective(
 export async function loadFrontDeskChangesToday(schoolId: string) {
   const day = todayKey();
   const since = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
-  const temps = await prisma.temporaryChange.findMany({
-    where: {
-      undone: false,
-      status: "APPROVED",
-      createdAt: { gte: since },
-      student: { schoolId, active: true },
-    },
-    select: {
-      studentId: true,
-      startDate: true,
-      createdAt: true,
-      createdBy: { select: { name: true } },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  const [temps, desk] = await Promise.all([
+    prisma.temporaryChange.findMany({
+      where: {
+        undone: false,
+        status: "APPROVED",
+        createdAt: { gte: since },
+        student: { schoolId, active: true },
+      },
+      select: {
+        studentId: true,
+        startDate: true,
+        createdAt: true,
+        createdBy: { select: { name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    loadDeskStudents(schoolId, day),
+  ]);
   const enteredToday = temps.filter(
     (row) => schoolLocalTime(row.createdAt).dateKey === day,
   );
@@ -334,23 +293,21 @@ export async function loadFrontDeskChangesToday(schoolId: string) {
     });
   }
 
-  const effectiveToday = changeListCompat(
-    (await loadStudents(schoolId, day)).filter(
-      (student) => !byStudent.has(student.id),
-    ),
-  );
-  const entered = await Promise.all(
-    [...byStudent.entries()].map(async ([studentId, meta]) => {
-      const loaded = await loadStudent(studentId, meta.startDate);
-      if (!loaded || loaded.record.active === false) return null;
-      return {
-        ...loaded.effective,
+  const entered: EffectiveStudent[] = [];
+  const rest: EffectiveStudent[] = [];
+  for (const student of desk.students) {
+    const meta = byStudent.get(student.id);
+    if (meta) {
+      entered.push({
+        ...student,
         lastUpdatedBy: meta.enteredBy,
         lastUpdatedAt: meta.createdAt,
-      };
-    }),
-  );
-  return [...entered.filter(Boolean), ...effectiveToday] as EffectiveStudent[];
+      });
+    } else {
+      rest.push(student);
+    }
+  }
+  return [...entered, ...changeListCompat(rest)];
 }
 
 function changeListCompat(students: EffectiveStudent[]) {
@@ -386,6 +343,12 @@ type DeskSqlRow = {
   city: string | null;
   state: string | null;
   zip: string | null;
+  daycareName: string | null;
+  daycarePhone: string | null;
+  daycareLine1: string | null;
+  daycareCity: string | null;
+  daycareState: string | null;
+  daycareZip: string | null;
 };
 
 type DeskPlanSqlRow = {
@@ -397,8 +360,40 @@ type DeskPlanSqlRow = {
   notes: string;
   pickupTime: string;
   busNumber: string | null;
+  daycareName: string | null;
+  customAddress: string | null;
   durationType?: string | null;
 };
+
+export type RosterOptions = {
+  classroomId?: string;
+  query?: string;
+  take?: number;
+  skip?: number;
+};
+
+function rosterWhereSql(schoolId: string, options: RosterOptions = {}) {
+  const parts = [
+    Prisma.sql`s."schoolId" = ${schoolId}`,
+    Prisma.sql`s.active = true`,
+  ];
+  if (options.classroomId) {
+    parts.push(Prisma.sql`s."classroomId" = ${options.classroomId}`);
+  }
+  const needle = options.query?.trim();
+  if (needle) {
+    const like = `%${needle.replace(/[%_]/g, "\\$&")}%`;
+    parts.push(
+      Prisma.sql`(
+        s."firstName" ILIKE ${like}
+        OR s."lastName" ILIKE ${like}
+        OR (s."firstName" || ' ' || s."lastName") ILIKE ${like}
+        OR COALESCE(s."parentName", '') ILIKE ${like}
+      )`,
+    );
+  }
+  return Prisma.join(parts, " AND ");
+}
 
 function deskPlan(
   trip: Trip,
@@ -412,8 +407,8 @@ function deskPlan(
     type,
     destination: (row.destination as Destination) || null,
     busNumber: row.busNumber || null,
-    daycareName: null,
-    customAddress: null,
+    daycareName: row.daycareName || null,
+    customAddress: row.customAddress || null,
     waitingForAssignment: Boolean(row.waitingForAssignment),
     notes: row.notes || "",
     pickupTime: row.pickupTime || "",
@@ -425,8 +420,17 @@ function deskPlan(
   return plan;
 }
 
-/** Front Desk only — three flat SQL queries instead of a nested Prisma include. */
-export async function loadDeskStudents(schoolId: string, day = todayKey()) {
+/** Slim school roster — three flat SQL queries instead of a nested Prisma include. */
+export async function loadDeskStudents(
+  schoolId: string,
+  day = todayKey(),
+  options: RosterOptions = {},
+) {
+  const whereSql = rosterWhereSql(schoolId, options);
+  const limitSql =
+    options.take != null
+      ? Prisma.sql`LIMIT ${options.take} OFFSET ${options.skip ?? 0}`
+      : Prisma.empty;
   const rows = await prisma.$queryRaw<DeskSqlRow[]>`
     SELECT
       s.id,
@@ -450,7 +454,13 @@ export async function loadDeskStudents(schoolId: string, day = todayKey()) {
       a.line1,
       a.city,
       a.state,
-      a.zip
+      a.zip,
+      d.name AS "daycareName",
+      d.phone AS "daycarePhone",
+      da.line1 AS "daycareLine1",
+      da.city AS "daycareCity",
+      da.state AS "daycareState",
+      da.zip AS "daycareZip"
     FROM "Student" s
     LEFT JOIN "Classroom" c ON c.id = s."classroomId"
     LEFT JOIN LATERAL (
@@ -461,8 +471,11 @@ export async function loadDeskStudents(schoolId: string, day = todayKey()) {
       LIMIT 1
     ) t ON true
     LEFT JOIN "Address" a ON a.id = s."homeAddressId"
-    WHERE s."schoolId" = ${schoolId} AND s.active = true
+    LEFT JOIN "Daycare" d ON d.id = s."daycareId"
+    LEFT JOIN "Address" da ON da.id = d."addressId"
+    WHERE ${whereSql}
     ORDER BY s."lastName", s."firstName"
+    ${limitSql}
   `;
 
   const studentVanId = Object.fromEntries(
@@ -485,9 +498,13 @@ export async function loadDeskStudents(schoolId: string, day = todayKey()) {
         ta."waitingForAssignment",
         ta.notes,
         ta."pickupTime",
-        br.number AS "busNumber"
+        br.number AS "busNumber",
+        d.name AS "daycareName",
+        ca.line1 AS "customAddress"
       FROM "TransportationAssignment" ta
       LEFT JOIN "BusRoute" br ON br.id = ta."busRouteId"
+      LEFT JOIN "Daycare" d ON d.id = ta."daycareId"
+      LEFT JOIN "Address" ca ON ca.id = ta."customAddressId"
       WHERE ta."studentId" IN (${ids})
     `,
     prisma.$queryRaw<DeskPlanSqlRow[]>`
@@ -500,9 +517,13 @@ export async function loadDeskStudents(schoolId: string, day = todayKey()) {
         tc.reason AS notes,
         '' AS "pickupTime",
         br.number AS "busNumber",
+        d.name AS "daycareName",
+        ca.line1 AS "customAddress",
         tc."durationType" AS "durationType"
       FROM "TemporaryChange" tc
       LEFT JOIN "BusRoute" br ON br.id = tc."busRouteId"
+      LEFT JOIN "Daycare" d ON d.id = tc."daycareId"
+      LEFT JOIN "Address" ca ON ca.id = tc."customAddressId"
       WHERE tc.undone = false
         AND tc.status = 'APPROVED'
         AND tc."endDate" >= ${day}
@@ -545,9 +566,16 @@ export async function loadDeskStudents(schoolId: string, day = todayKey()) {
         state: row.state || "",
         zip: row.zip || "",
       }),
-      daycareName: null,
-      daycareAddress: null,
-      daycarePhone: null,
+      daycareName: row.daycareName || null,
+      daycareAddress: row.daycareLine1
+        ? formatAddress({
+            line1: row.daycareLine1 || "",
+            city: row.daycareCity || "",
+            state: row.daycareState || "",
+            zip: row.daycareZip || "",
+          })
+        : null,
+      daycarePhone: row.daycarePhone || null,
       classroomId: row.classroomId,
       classroomName: row.classroomName || "Unassigned",
       teacherName: displayTeacherName(row.teacherName),
@@ -581,24 +609,7 @@ export async function loadDeskStudents(schoolId: string, day = todayKey()) {
 }
 
 export async function loadStudents(schoolId: string, day = todayKey()) {
-  // Schema is already migrated in production — do not DDL on every Front Desk open.
-  // Only keep temp changes that still cover today (big win on large schools).
-  const rows = await prisma.student.findMany({
-    where: { schoolId, active: true },
-    include: deskStudentInclude(day),
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-  });
-  const students: EffectiveStudent[] = [];
-  for (const row of rows) {
-    try {
-      students.push(
-        toEffective(row as unknown as NonNullable<StudentRecord>, day),
-      );
-    } catch {
-      // Skip a bad roster row so one broken import cannot crash Front Desk.
-    }
-  }
-  return students;
+  return (await loadDeskStudents(schoolId, day)).students;
 }
 
 export async function loadStudent(id: string, day = todayKey()) {

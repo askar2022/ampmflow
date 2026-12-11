@@ -86,6 +86,8 @@ model User {
   gateStatuses        GateDayStatus[]
   gateHistory         GateStatusHistory[]
   gradeConfirms       GradeDismissalConfirm[]
+
+  @@index([schoolId, role, active])
 }
 
 model Classroom {
@@ -186,6 +188,7 @@ model Student {
   gateHistory    GateStatusHistory[]
 
   @@unique([schoolId, studentId])
+  @@index([schoolId, active, lastName, firstName])
 }
 
 model BusRoute {
@@ -260,6 +263,8 @@ model TemporaryChange {
   customAddress Address?  @relation("TempCustomAddress", fields: [customAddressId], references: [id])
   createdBy     User      @relation("TempCreatedBy", fields: [createdById], references: [id])
   approvedBy    User?     @relation("TempApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([studentId, undone, status, endDate])
 }
 
 model ChangeRequest {
@@ -284,6 +289,8 @@ model ChangeRequest {
   student   Student? @relation(fields: [studentId], references: [id])
   createdBy User     @relation("RequestCreatedBy", fields: [createdById], references: [id])
   reviewedBy User?   @relation("RequestReviewedBy", fields: [reviewedById], references: [id])
+
+  @@index([schoolId, status, createdAt(sort: Desc)])
 }
 
 model Notification {
@@ -316,6 +323,8 @@ model AuditLog {
   student    Student? @relation(fields: [studentId], references: [id])
   actor      User     @relation(fields: [actorId], references: [id])
   approvedBy User?    @relation("AuditApprover", fields: [approvedById], references: [id])
+
+  @@index([schoolId, studentId, createdAt(sort: Desc)])
 }
 
 model SchoolSettings {
@@ -349,6 +358,8 @@ model ChangeEvent {
   student          Student @relation(fields: [studentId], references: [id])
   createdBy        User @relation(fields: [createdById], references: [id])
   acknowledgments  TeacherAcknowledgment[]
+
+  @@index([schoolId, createdAt])
 }
 
 model TeacherAcknowledgment {
@@ -432,6 +443,7 @@ model GateDayStatus {
   updatedBy User    @relation(fields: [updatedById], references: [id])
 
   @@unique([studentId, date])
+  @@index([schoolId, date])
 }
 
 model GateStatusHistory {
