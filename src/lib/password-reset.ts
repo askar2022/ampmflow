@@ -58,19 +58,32 @@ export async function sendPasswordResetEmail(email: string, schoolSlug?: string)
     };
   }
 
-  let user = await prisma.user.findUnique({
-    where: { email: value },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      role: true,
-      active: true,
-      schoolId: true,
-    },
-  });
-  if ((!user || !user.active || user.role === PENDING_ROLE) && isPlatformAdminEmail(value)) {
-    user = await ensurePlatformAdminUser();
+  let user;
+  try {
+    user = await prisma.user.findUnique({
+      where: { email: value },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        active: true,
+        schoolId: true,
+      },
+    });
+    if (
+      (!user || !user.active || user.role === PENDING_ROLE) &&
+      isPlatformAdminEmail(value)
+    ) {
+      user = await ensurePlatformAdminUser();
+    }
+  } catch (error) {
+    console.error("sendPasswordResetEmail db lookup failed", error);
+    return {
+      ok: false as const,
+      error:
+        "Database is busy or unreachable. Wait one minute, then try again. If this keeps happening, open Supabase and confirm the project is not paused.",
+    };
   }
 
   if (!user || !user.active || user.role === PENDING_ROLE) {
@@ -82,10 +95,16 @@ export async function sendPasswordResetEmail(email: string, schoolSlug?: string)
   }
 
   const company = user.role === "BUS_COMPANY";
-  const slug =
-    isPlatformAdminEmail(user.email) || company
-      ? undefined
-      : schoolSlug || (await schoolSlugForId(user.schoolId));
+  let slug: string | undefined;
+  try {
+    slug =
+      isPlatformAdminEmail(user.email) || company
+        ? undefined
+        : schoolSlug || (await schoolSlugForId(user.schoolId));
+  } catch {
+    slug = schoolSlug || undefined;
+  }
+
   try {
     const token = await createPasswordResetToken(user.id, user.email);
     const link = resetUrl(token, slug, company);
