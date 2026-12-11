@@ -96,7 +96,10 @@ jobs:
       - name: Install app deps
         run: npm ci
 
+      # Excel email must never block Backblaze upload.
       - name: Build Excel backups and email
+        id: excel
+        continue-on-error: true
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           DATABASE_URL_SECRET: ${{ secrets.DATABASE_URL }}
@@ -121,6 +124,7 @@ jobs:
           npx tsx scripts/daily-excel-backup.ts
 
       - name: Upload to Backblaze B2
+        if: always() && !cancelled()
         env:
           B2_APPLICATION_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}

@@ -52,8 +52,8 @@ function fromAddress() {
     process.env.RESEND_FROM ||
     process.env.RESEND_FROM_EMAIL ||
     process.env.EMAIL_FROM ||
-    "AMPM Flow <dismissal@ampmflow.com>"
-  );
+    ""
+  ).trim();
 }
 
 async function sendExcelEmail(args: {
@@ -64,8 +64,15 @@ async function sendExcelEmail(args: {
 }) {
   const key = process.env.RESEND_API_KEY;
   if (!key) {
-    console.log("RESEND_API_KEY missing — Excel files written, email skipped.");
     return { sent: false as const, reason: "no_resend" };
+  }
+  const from = fromAddress();
+  if (!from) {
+    return {
+      sent: false as const,
+      reason:
+        "RESEND_FROM not set — add a From address on a domain verified in Resend",
+    };
   }
 
   const response = await fetch("https://api.resend.com/emails", {
@@ -75,7 +82,7 @@ async function sendExcelEmail(args: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: fromAddress(),
+      from,
       to: args.to,
       subject: args.subject,
       text: args.text,
