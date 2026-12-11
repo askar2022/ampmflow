@@ -56,39 +56,33 @@ export default async function LoginPage({
               : "The database is busy after the last page crash. Wait one minute, then refresh. DATABASE_URL is already set."
             : "";
 
+  const showSetup = db.ok && needsSetup;
+  const showConnectHelp = !db.ok && db.reason !== "unreachable";
+
   return (
-    <LoginFrame variant={needsSetup ? "signup" : "signin"}>
-      {!db.ok ? (
+    <LoginFrame variant={showSetup ? "signup" : "signin"}>
+      {showConnectHelp ? (
         <div className="text-left">
           <h2 className="text-lg font-semibold text-navy short-h:text-base">
-            {db.reason === "unreachable" && !usedDirectHost
-              ? "Database is busy"
-              : "Connect the database"}
+            Connect the database
           </h2>
           <p className="mt-2 text-sm text-red">{dbMessage}</p>
-          {db.reason === "unreachable" && !usedDirectHost ? (
-            <p className="mt-4 text-sm text-ink">
-              Open Supabase and confirm the project is not paused. Then refresh
-              this page. You do not need to change DATABASE_URL.
-            </p>
-          ) : (
-            <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-ink">
-              <li>Open Supabase → Connect at the top of the project.</li>
-              <li>
-                Copy the <strong>Transaction pooler</strong> URI (port{" "}
-                <code>6543</code>).
-              </li>
-              <li>
-                Replace the password placeholder with your database password.
-              </li>
-              <li>
-                In Vercel, set <strong>DATABASE_URL</strong> for Production.
-              </li>
-              <li>Redeploy, then refresh this page.</li>
-            </ol>
-          )}
+          <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-ink">
+            <li>Open Supabase → Connect at the top of the project.</li>
+            <li>
+              Copy the <strong>Session pooler</strong> URI (port{" "}
+              <code>6543</code>).
+            </li>
+            <li>
+              Replace the password placeholder with your database password.
+            </li>
+            <li>
+              In Vercel, set <strong>DATABASE_URL</strong> for Production.
+            </li>
+            <li>Redeploy, then refresh this page.</li>
+          </ol>
         </div>
-      ) : needsSetup ? (
+      ) : showSetup ? (
         <div>
           <h2 className="text-lg font-semibold text-navy short-h:text-base">
             Create account
@@ -120,7 +114,9 @@ export default async function LoginPage({
               authError={
                 error === "pending"
                   ? "Your account is waiting for an administrator to approve it."
-                  : error === "1"
+                  : error === "db"
+                    ? "Database is busy. Wait one minute, then try again."
+                    : error === "1"
                     ? "That email or password is not recognized."
                     : undefined
               }
@@ -133,6 +129,13 @@ export default async function LoginPage({
               }
             />
             <p className="mt-3 text-center text-sm">
+              <Link
+                href="/"
+                className="font-medium text-teal hover:text-teal-deep"
+              >
+                AMPM Flow administrator
+              </Link>
+              {" · "}
               <Link
                 href="/buscompany"
                 className="font-medium text-teal hover:text-teal-deep"
