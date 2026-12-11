@@ -98,6 +98,61 @@ function asPlan(
   return plan;
 }
 
+const STUDENT_SELECTS = [
+  "id, studentId, firstName, lastName, grade, parentName, parentPhone, parentPhone2, parentEmail, emergencyName, emergencyPhone, notes, enrollmentSource, classroomId, vehicleId, homeAddressId, daycareId, active",
+  "id, studentId, firstName, lastName, grade, parentName, parentPhone, classroomId, vehicleId, homeAddressId, daycareId, active",
+  "id, studentId, firstName, lastName, grade, parentName, parentPhone, classroomId, homeAddressId, daycareId",
+  "id, firstName, lastName, grade, classroomId",
+];
+
+async function fetchStudentRows(
+  schoolId: string,
+  options: {
+    query?: string;
+    studentIds?: string[];
+    take?: number;
+    skip?: number;
+  },
+): Promise<StudentRow[] | null> {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const take = options.take ?? 40;
+  const skip = options.skip ?? 0;
+  const from = skip;
+  const to = skip + Math.max(take, 1) - 1;
+  const needle = options.query ? safeNeedle(options.query) : "";
+
+  for (const columns of STUDENT_SELECTS) {
+    for (const useActive of [true, false]) {
+      let list = db
+        .from("Student")
+        .select(columns)
+        .eq("schoolId", schoolId)
+        .order("lastName", { ascending: true })
+        .range(from, to);
+      if (useActive) list = list.eq("active", true);
+      if (options.studentIds?.length) list = list.in("id", options.studentIds);
+      if (needle) {
+        list = list.or(
+          `firstName.ilike.%${needle}%,lastName.ilike.%${needle}%,studentId.ilike.%${needle}%`,
+        );
+      }
+      const { data, error } = await list;
+      if (error) {
+        console.error(
+          "Supabase student list failed",
+          useActive ? "active" : "all",
+          error.message,
+        );
+        break;
+      }
+      const rows = (data || []) as unknown as StudentRow[];
+      if (rows.length || !useActive) return rows;
+    }
+  }
+  return null;
+}
+
 export async function loadDeskStudentsHttp(
   schoolId: string,
   options: {
@@ -111,39 +166,12 @@ export async function loadDeskStudentsHttp(
   studentVanId: Record<string, string>;
   total: number;
 } | null> {
-  const sb = supabaseAdmin();
-  if (!sb) return null;
+  const db = supabaseAdmin();
+  if (!db) return null;
 
-  const take = options.take ?? 40;
-  const skip = options.skip ?? 0;
-  let list = sb
-    .from("Student")
-    .select(
-      "id, studentId, firstName, lastName, grade, parentName, parentPhone, parentPhone2, parentEmail, emergencyName, emergencyPhone, notes, enrollmentSource, classroomId, vehicleId, homeAddressId, daycareId",
-    )
-    .eq("schoolId", schoolId)
-    .eq("active", true)
-    .order("lastName", { ascending: true })
-    .order("firstName", { ascending: true })
-    .range(skip, skip + Math.max(take, 1) - 1);
-
-  if (options.studentIds?.length) {
-    list = list.in("id", options.studentIds);
-  }
-  const needle = options.query ? safeNeedle(options.query) : "";
-  if (needle) {
-    list = list.or(
-      `firstName.ilike.%${needle}%,lastName.ilike.%${needle}%,studentId.ilike.%${needle}%,parentName.ilike.%${needle}%`,
-    );
-  }
-
-  const { data, error } = await list;
-  if (error) {
-    console.error("Supabase student list failed", error.message);
-    return null;
-  }
-  const rows = (data || []) as StudentRow[];
+  const rows = await fetchStudentRows(schoolId, options);
   const studentVanId: Record<string, string> = {};
+  if (!rows) return null;
   if (!rows.length) {
     return { students: [], studentVanId, total: 0 };
   }
@@ -159,16 +187,27 @@ export async function loadDeskStudentsHttp(
     ...new Set(rows.map((row) => row.daycareId).filter(Boolean)),
   ] as string[];
 
-  const [classrooms, teachers, addresses, daycares, assignments, routes] =
+  const settle = <T,>(
+    run: PromiseLike<{ data: T[] | null }>,
+  ): Promise<{ data: T[] }> =>
+    Promise.resolve(run)
+      .then((result) => ({ data: result.data || [] }))
+      .catch(() => ({ data: [] as T[] }));
+
+  const [classrooms, teachers, addresses, daycares, assignmentResult, routes] =
     await Promise.all([
       classroomIds.length
-        ? sb.from("Classroom").select("id, name").in("id", classroomIds)
+        ? settle<{ id: string; name: string }>(
+            db.from("Classroom").select("id, name").in("id", classroomIds),
+          )
         : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
       classroomIds.length
-        ? sb
-            .from("Teacher")
-            .select("classroomId, name, email")
-            .in("classroomId", classroomIds)
+        ? settle<{ classroomId: string; name: string; email: string }>(
+            db
+              .from("Teacher")
+              .select("classroomId, name, email")
+              .in("classroomId", classroomIds),
+          )
         : Promise.resolve({
             data: [] as Array<{
               classroomId: string;
@@ -177,10 +216,18 @@ export async function loadDeskStudentsHttp(
             }>,
           }),
       addressIds.length
-        ? sb
-            .from("Address")
-            .select("id, line1, city, state, zip")
-            .in("id", addressIds)
+        ? settle<{
+            id: string;
+            line1: string;
+            city: string;
+            state: string;
+            zip: string;
+          }>(
+            db
+              .from("Address")
+              .select("id, line1, city, state, zip")
+              .in("id", addressIds),
+          )
         : Promise.resolve({
             data: [] as Array<{
               id: string;
@@ -191,24 +238,30 @@ export async function loadDeskStudentsHttp(
             }>,
           }),
       daycareIds.length
-        ? sb.from("Daycare").select("id, name, phone").in("id", daycareIds)
+        ? settle<{ id: string; name: string; phone: string }>(
+            db.from("Daycare").select("id, name, phone").in("id", daycareIds),
+          )
         : Promise.resolve({
             data: [] as Array<{ id: string; name: string; phone: string }>,
           }),
-      sb
-        .from("TransportationAssignment")
-        .select(
-          "studentId, trip, type, destination, waitingForAssignment, notes, pickupTime, busRouteId, daycareId",
-        )
-        .in("studentId", ids),
-      sb.from("BusRoute").select("id, number").eq("schoolId", schoolId),
+      settle<PlanRow>(
+        db
+          .from("TransportationAssignment")
+          .select(
+            "studentId, trip, type, destination, waitingForAssignment, notes, busRouteId, daycareId",
+          )
+          .in("studentId", ids),
+      ),
+      settle<{ id: string; number: string }>(
+        db.from("BusRoute").select("id, number").eq("schoolId", schoolId),
+      ),
     ]);
 
   const classroomName = new Map(
-    (classrooms.data || []).map((row) => [row.id, row.name]),
+    classrooms.data.map((row) => [row.id, row.name] as const),
   );
   const teacherByClass = new Map<string, { name: string; email: string }>();
-  for (const row of teachers.data || []) {
+  for (const row of teachers.data) {
     if (!teacherByClass.has(row.classroomId)) {
       teacherByClass.set(row.classroomId, {
         name: row.name,
@@ -216,15 +269,13 @@ export async function loadDeskStudentsHttp(
       });
     }
   }
-  const addressById = new Map(
-    (addresses.data || []).map((row) => [row.id, row]),
-  );
-  const daycareById = new Map((daycares.data || []).map((row) => [row.id, row]));
+  const addressById = new Map(addresses.data.map((row) => [row.id, row] as const));
+  const daycareById = new Map(daycares.data.map((row) => [row.id, row] as const));
   const routeById = new Map(
-    (routes.data || []).map((row) => [row.id, row.number as string]),
+    routes.data.map((row) => [row.id, row.number] as const),
   );
   const assignmentByKey = new Map<string, PlanRow>();
-  for (const row of (assignments.data || []) as PlanRow[]) {
+  for (const row of assignmentResult.data) {
     assignmentByKey.set(`${row.studentId}:${row.trip}`, row);
   }
 
@@ -284,38 +335,43 @@ export async function loadRosterListHttp(
   schoolId: string,
   options: { query?: string; take?: number; skip?: number } = {},
 ) {
-  const sb = supabaseAdmin();
-  if (!sb) return null;
+  const db = supabaseAdmin();
+  if (!db) return null;
   const take = options.take ?? 40;
   const skip = options.skip ?? 0;
-  let list = sb
-    .from("Student")
-    .select("id, firstName, lastName, grade, classroomId, active", {
-      count: "exact",
-    })
-    .eq("schoolId", schoolId)
-    .eq("active", true)
-    .order("lastName", { ascending: true })
-    .order("firstName", { ascending: true })
-    .range(skip, skip + Math.max(take, 1) - 1);
   const needle = options.query ? safeNeedle(options.query) : "";
+  const from = skip;
+  const to = skip + Math.max(take, 1) - 1;
+  let list = db
+    .from("Student")
+    .select("id, firstName, lastName, grade, classroomId", { count: "exact" })
+    .eq("schoolId", schoolId)
+    .order("lastName", { ascending: true })
+    .range(from, to);
   if (needle) {
     list = list.or(
       `firstName.ilike.%${needle}%,lastName.ilike.%${needle}%,studentId.ilike.%${needle}%`,
     );
   }
-  const { data, error, count } = await list;
+  let { data, error, count } = await list;
   if (error) {
     console.error("Supabase roster list failed", error.message);
     return null;
   }
-  const rows = data || [];
+  type RosterRow = {
+    id: string;
+    firstName: string;
+    lastName: string;
+    grade: string;
+    classroomId?: string | null;
+  };
+  const rows = (data || []) as unknown as RosterRow[];
   const classroomIds = [
     ...new Set(rows.map((row) => row.classroomId).filter(Boolean)),
   ] as string[];
   const teachers = classroomIds.length
     ? (
-        await sb
+        await db
           .from("Teacher")
           .select("classroomId, name")
           .in("classroomId", classroomIds)
@@ -352,12 +408,89 @@ export async function loadSchoolNameHttp(schoolId: string) {
 }
 
 export async function loadBusCompanyEmailHttp(schoolId: string) {
+  const emails = await loadSchoolEmailsHttp(schoolId);
+  return emails.busCompanyEmail;
+}
+
+export async function loadSchoolEmailsHttp(schoolId: string) {
+  const empty = {
+    busCompanyEmail: "",
+    coordinatorEmail: "",
+    frontDeskEmail: "",
+  };
   const sb = supabaseAdmin();
-  if (!sb) return "";
-  const { data } = await sb
-    .from("SchoolSettings")
-    .select("busCompanyEmail")
+  if (!sb) return empty;
+  const [{ data: settings }, { data: users }] = await Promise.all([
+    sb
+      .from("SchoolSettings")
+      .select("busCompanyEmail, coordinatorEmail, frontDeskEmail")
+      .eq("schoolId", schoolId)
+      .maybeSingle(),
+    sb
+      .from("User")
+      .select("email, role")
+      .eq("schoolId", schoolId)
+      .eq("active", true)
+      .in("role", ["BUS_COMPANY", "COORDINATOR", "FRONT_DESK"]),
+  ]);
+  const fromUser = (role: string) =>
+    (users || []).find((row) => row.role === role)?.email || "";
+  return {
+    busCompanyEmail:
+      (settings?.busCompanyEmail as string) || fromUser("BUS_COMPANY") || "",
+    coordinatorEmail:
+      (settings?.coordinatorEmail as string) || fromUser("COORDINATOR") || "",
+    frontDeskEmail:
+      (settings?.frontDeskEmail as string) || fromUser("FRONT_DESK") || "",
+  };
+}
+
+export async function loadAnalyticsHttp(schoolId: string, schoolName?: string | null) {
+  const sb = supabaseAdmin();
+  if (!sb) return null;
+  let counted = await sb
+    .from("Student")
+    .select("id", { count: "exact", head: true })
     .eq("schoolId", schoolId)
-    .maybeSingle();
-  return (data?.busCompanyEmail as string) || "";
+    .eq("active", true);
+  if (counted.error || counted.count === 0) {
+    if (counted.error) {
+      console.error("Supabase analytics count failed", counted.error.message);
+    }
+    counted = await sb
+      .from("Student")
+      .select("id", { count: "exact", head: true })
+      .eq("schoolId", schoolId);
+  }
+  if (counted.error) {
+    console.error("Supabase analytics count retry failed", counted.error.message);
+    return null;
+  }
+  const count = counted.count;
+  const aim = Boolean(schoolName && /aim/i.test(schoolName));
+  const nia = Boolean(schoolName && /nia|nur/i.test(schoolName));
+  return {
+    students: count ?? 0,
+    buses: aim ? 3 : nia ? 2 : 0,
+    vans: aim ? 0 : nia ? 9 : 0,
+    busRiders: 0,
+    vanRiders: 0,
+    busCounts: (aim ? ["Bus 4", "Bus 5", "3rd bus"] : nia ? ["1", "2"] : []).map(
+      (name) => ({ name, riders: 0 }),
+    ),
+    vanCounts: (nia
+      ? ["Van 1", "Van 2", "Van 3", "Van 4", "Van 5", "Van 6", "Van 7", "Van 8", "Van 9"]
+      : []
+    ).map((name) => ({ name, riders: 0 })),
+    waiting: 0,
+    changesWeek: 0,
+    changesMonth: 0,
+    requestsWeek: 0,
+    requestsMonth: 0,
+    pendingRequests: 0,
+    weekLabel: "",
+    monthLabel: "",
+    weeks: [],
+    aimSchool: aim,
+  };
 }

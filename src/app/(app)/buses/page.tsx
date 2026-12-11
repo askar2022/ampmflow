@@ -47,14 +47,26 @@ export default async function RosterPage({
     take: ROSTER_PAGE_SIZE,
     skip,
   }).catch(() => null);
+  const httpHasRows = Boolean(httpList?.rows.length);
 
   const usePrisma = isDatabaseConfigured();
   const [prismaRows, rosterCount, archived, school] = await Promise.all([
-    httpList || !usePrisma
+    httpHasRows || !usePrisma
       ? Promise.resolve([])
       : prisma.student
           .findMany({
-            where,
+            where: {
+              schoolId: session.schoolId,
+              ...(needle
+                ? {
+                    OR: [
+                      { firstName: { contains: needle, mode: "insensitive" as const } },
+                      { lastName: { contains: needle, mode: "insensitive" as const } },
+                      { studentId: { contains: needle, mode: "insensitive" as const } },
+                    ],
+                  }
+                : {}),
+            },
             select: {
               id: true,
               firstName: true,
@@ -75,10 +87,12 @@ export default async function RosterPage({
             skip,
           })
           .catch(() => []),
-    httpList
+    httpHasRows && httpList
       ? Promise.resolve(httpList.total)
       : usePrisma
-        ? prisma.student.count({ where }).catch(() => 0)
+        ? prisma.student
+            .count({ where: { schoolId: session.schoolId } })
+            .catch(() => 0)
         : Promise.resolve(0),
     canUpload && usePrisma
       ? prisma.student
@@ -103,7 +117,7 @@ export default async function RosterPage({
       ),
   ]);
 
-  const rosterRows = httpList
+  const rosterRows = httpHasRows && httpList
     ? httpList.rows
     : prismaRows.map((row) => ({
         id: row.id,
@@ -112,7 +126,7 @@ export default async function RosterPage({
         grade: row.grade,
         teacherName: row.classroom?.teachers[0]?.name || "—",
       }));
-  const rosterTotal = httpList ? httpList.total : rosterCount;
+  const rosterTotal = httpHasRows && httpList ? httpList.total : rosterCount;
 
   let students = needle
     ? await prisma.student

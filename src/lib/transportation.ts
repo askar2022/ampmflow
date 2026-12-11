@@ -487,7 +487,26 @@ export async function loadDeskStudents(
     return viaHttp || { students: [], studentVanId: {}, total: 0 };
   }
 
-  const pageRows = await loadDeskPageIds(schoolId, options);
+  let pageRows: Array<{ id: string }> = [];
+  try {
+    pageRows = await loadDeskPageIds(schoolId, options);
+    if (
+      !pageRows.length &&
+      !options.query &&
+      !options.studentIds?.length
+    ) {
+      pageRows = await prisma.student.findMany({
+        where: { schoolId },
+        select: { id: true },
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+        take: options.take,
+        skip: options.skip ?? 0,
+      });
+    }
+  } catch (error) {
+    console.error("Prisma desk fallback failed", error);
+    return viaHttp || { students: [], studentVanId: {}, total: 0 };
+  }
   const pageIds = pageRows.map((row) => row.id);
   const studentVanId: Record<string, string> = {};
   if (!pageIds.length) {
