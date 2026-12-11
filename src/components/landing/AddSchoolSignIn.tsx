@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { loginAction } from "@/app/actions/auth";
 import { fieldClass } from "@/components/login/SignInForm";
@@ -45,6 +46,14 @@ export function AddSchoolSignIn({ error }: { error?: string }) {
       <button className="min-h-11 w-full rounded-[8px] bg-navy px-4 py-2.5 text-[16px] font-semibold text-white hover:bg-navy-deep">
         Sign in
       </button>
+      <p className="text-center text-sm">
+        <Link
+          href="/login/forgot"
+          className="font-semibold text-navy underline-offset-2 hover:underline"
+        >
+          Forgot password?
+        </Link>
+      </p>
     </form>
   );
 }

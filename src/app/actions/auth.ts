@@ -96,14 +96,34 @@ export async function requestPasswordReset(formData: FormData) {
     : company
       ? "/login/forgot?company=1"
       : "/login/forgot";
-  const result = await sendPasswordResetEmail(
-    String(formData.get("email") || ""),
-    slug,
-  );
-  if (!result.ok) {
-    redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(result.error)}`);
+  try {
+    const result = await sendPasswordResetEmail(
+      String(formData.get("email") || ""),
+      slug,
+    );
+    if (!result.ok) {
+      redirect(
+        `${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(result.error)}`,
+      );
+    }
+    redirect(`${back}${back.includes("?") ? "&" : "?"}sent=1`);
+  } catch (error) {
+    // Next.js redirect() throws — rethrow those.
+    if (
+      error &&
+      typeof error === "object" &&
+      "digest" in error &&
+      String((error as { digest?: string }).digest || "").startsWith("NEXT_REDIRECT")
+    ) {
+      throw error;
+    }
+    console.error("requestPasswordReset failed", error);
+    redirect(
+      `${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(
+        "Could not send the reset email. Try again in a moment.",
+      )}`,
+    );
   }
-  redirect(`${back}${back.includes("?") ? "&" : "?"}sent=1`);
 }
 
 export async function completePasswordReset(formData: FormData) {
