@@ -1,9 +1,9 @@
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { loadCoordinatorAnalytics } from "@/lib/analytics";
 import { todayKey } from "@/lib/dates";
+import { loadSchoolNameHttp } from "@/lib/desk-http";
 import {
   loadGpsArrivalDays,
   loadGpsTripReport,
@@ -11,7 +11,6 @@ import {
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses } from "@/lib/onestep-gps";
 import { prisma } from "@/lib/prisma";
-import { withRetry } from "@/lib/retry";
 import { AnalyticsBoard } from "./AnalyticsBoard";
 
 export default async function AnalyticsPage() {
@@ -30,18 +29,36 @@ export default async function AnalyticsPage() {
   let data: Awaited<ReturnType<typeof loadCoordinatorAnalytics>>;
   let gpsRows: Awaited<ReturnType<typeof loadGpsTripReport>> = [];
   let gpsDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
-  try {
-    school = await withRetry(() =>
-      prisma.school.findUnique({
+  school =
+    (await loadSchoolNameHttp(session.schoolId).catch(() => null)) ||
+    (await prisma.school
+      .findUnique({
         where: { id: session.schoolId },
         select: { name: true },
-      }),
-    );
-    data = await withRetry(() => loadCoordinatorAnalytics(session.schoolId));
-  } catch (error) {
-    if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Analytics is busy" href="/analytics" />;
-  }
+      })
+      .catch(() => null));
+  data = await loadCoordinatorAnalytics(session.schoolId).catch((error) => {
+    console.error("Analytics load failed", error);
+    return {
+      students: 0,
+      buses: 0,
+      vans: 0,
+      busRiders: 0,
+      vanRiders: 0,
+      busCounts: [],
+      vanCounts: [],
+      waiting: 0,
+      changesWeek: 0,
+      changesMonth: 0,
+      requestsWeek: 0,
+      requestsMonth: 0,
+      pendingRequests: 0,
+      weekLabel: "",
+      monthLabel: "",
+      weeks: [],
+      aimSchool: Boolean(school?.name && /aim/i.test(school.name)),
+    };
+  });
   gpsRows = await loadGpsTripReport({
     schoolId: session.schoolId,
     dayKey: day,

@@ -1,6 +1,5 @@
 import { redirect } from "next/navigation";
 import { canManageUsers, getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
 import { approveUser, createUser, rejectUser } from "@/app/actions/users";
 import { formatDateTime } from "@/lib/dates";
@@ -60,8 +59,8 @@ export default async function UsersPage() {
       await lastOpsChangeEmail(session.schoolId).catch(() => null),
     ];
   } catch (error) {
-    if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Users is busy" href="/admin/users" />;
+    console.error("Users load failed", error);
+    loaded = [[], [], [], [], null];
   }
   const [users, teachers, reminderEmails, leadershipEmails, lastEmail] =
     loaded;

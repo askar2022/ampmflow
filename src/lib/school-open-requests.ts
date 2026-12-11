@@ -1,4 +1,6 @@
 import { formatDateTime, todayKey } from "./dates";
+import { loadDeskStudentsHttp } from "./desk-http";
+import { supabaseAdmin } from "./supabase-admin";
 import {
   daycareScheduleLines,
   daycareScheduleSummary,
@@ -234,9 +236,109 @@ function companyFromRequest(
  * One row per request (not per student). Newest first.
  * Completed assignments stay — they do not disappear.
  */
+async function loadSchoolOpenRequestsHttp(
+  schoolId: string,
+): Promise<SchoolOpenRequestRow[] | null> {
+  const sb = supabaseAdmin();
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("ChangeRequest")
+    .select(
+      "id, studentId, title, details, payload, status, busNumber, companyNote, createdAt, source",
+    )
+    .eq("schoolId", schoolId)
+    .in("status", ["PENDING", "NEEDS_CLARIFICATION", "COMPLETED"])
+    .order("createdAt", { ascending: false })
+    .limit(200);
+  if (error) {
+    console.error("Supabase open requests failed", error.message);
+    return null;
+  }
+  const requests = (data || []).filter(
+    (row) =>
+      !(
+        row.source === "BUS_COMPANY" &&
+        /needs clarification/i.test(String(row.title || ""))
+      ),
+  );
+  const studentIds = [
+    ...new Set(
+      requests
+        .map((row) => row.studentId as string | null)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const desk = studentIds.length
+    ? await loadDeskStudentsHttp(schoolId, {
+        studentIds,
+        take: studentIds.length,
+      }).catch(() => null)
+    : { students: [] as EffectiveStudent[] };
+  const byStudentId = new Map(
+    (desk?.students || []).map((student) => [student.id, student]),
+  );
+  return requests.map((row) => {
+    const student = row.studentId
+      ? byStudentId.get(row.studentId as string) || null
+      : null;
+    const waiting =
+      row.status === "PENDING" || row.status === "NEEDS_CLARIFICATION";
+    const kind = kindFromChangeRequest({
+      title: String(row.title || ""),
+      details: String(row.details || ""),
+      payload: (row.payload as string | null) || null,
+    });
+    const createdAt = row.createdAt ? new Date(String(row.createdAt)) : new Date();
+    return {
+      id: String(row.id),
+      name:
+        student?.fullName ||
+        String(row.title || "")
+          .replace(/^request for route:\s*/i, "")
+          .trim() ||
+        "Student",
+      grade: student?.grade || "—",
+      teacher: student?.teacherName || "—",
+      parent:
+        student?.parentName && student.parentName !== "—"
+          ? student.parentName
+          : "—",
+      kind,
+      detail:
+        detailFromChangeRequest({
+          details: String(row.details || ""),
+          payload: (row.payload as string | null) || null,
+        }) ||
+        (student ? "—" : "—"),
+      requestDate: formatDateTime(createdAt),
+      company: companyFromRequest(
+        {
+          status: String(row.status || ""),
+          busNumber: (row.busNumber as string | null) || null,
+          companyNote: String(row.companyNote || ""),
+        },
+        student,
+      ),
+      waiting,
+      view: viewFromChangeRequest(
+        {
+          title: String(row.title || ""),
+          details: String(row.details || ""),
+          payload: (row.payload as string | null) || null,
+        },
+        kind,
+        student,
+      ),
+    };
+  });
+}
+
 export async function loadSchoolOpenRequests(
   schoolId: string,
 ): Promise<SchoolOpenRequestRow[]> {
+  const viaHttp = await loadSchoolOpenRequestsHttp(schoolId).catch(() => null);
+  if (viaHttp) return viaHttp;
+
   const requests = await prisma.changeRequest.findMany({
     where: {
       schoolId,

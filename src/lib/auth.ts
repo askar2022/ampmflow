@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { isPlatformAdminEmail } from "./platform";
 import { prisma } from "./prisma";
+import { supabaseAdmin } from "./supabase-admin";
 import { PENDING_ROLE, type Role, type SessionUser } from "./types";
 
 export type AuthResult =
@@ -140,12 +141,32 @@ export function homePath(role: Role) {
   return "/dashboard";
 }
 
-export async function authenticate(
-  email: string,
-  password: string,
-): Promise<AuthResult> {
-  const user = await prisma.user.findUnique({
-    where: { email: email.trim().toLowerCase() },
+async function findLoginUser(email: string) {
+  const normalized = email.trim().toLowerCase();
+  const sb = supabaseAdmin();
+  if (sb) {
+    const { data, error } = await sb
+      .from("User")
+      .select(
+        "id, schoolId, email, name, role, teacherId, active, passwordHash",
+      )
+      .eq("email", normalized)
+      .maybeSingle();
+    if (!error && data) {
+      return {
+        id: String(data.id),
+        schoolId: String(data.schoolId),
+        email: String(data.email),
+        name: String(data.name),
+        role: String(data.role),
+        teacherId: (data.teacherId as string | null) ?? null,
+        active: Boolean(data.active),
+        passwordHash: String(data.passwordHash || ""),
+      };
+    }
+  }
+  return prisma.user.findUnique({
+    where: { email: normalized },
     select: {
       id: true,
       schoolId: true,
@@ -157,6 +178,13 @@ export async function authenticate(
       passwordHash: true,
     },
   });
+}
+
+export async function authenticate(
+  email: string,
+  password: string,
+): Promise<AuthResult> {
+  const user = await findLoginUser(email);
   if (!user) return { status: "invalid" };
   const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) return { status: "invalid" };
