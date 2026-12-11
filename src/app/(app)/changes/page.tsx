@@ -38,10 +38,8 @@ export default async function ChangesPage() {
         <div>
           <h1 className="font-serif text-4xl text-navy">Open requests</h1>
           <p className="mt-2 max-w-2xl text-muted">
-            Every request sent to the bus company stays here permanently —
-            daycare, new address, and new route. Newest on top. Yellow still
-            needs a company update; green already has one. Tap View request to
-            check the daycare name, address, and days you sent.
+            Daycare, new address, and new route requests stay here. Newest on
+            top. Tap View request for the full details sent to the company.
           </p>
         </div>
         {rows.length ? (
