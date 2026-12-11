@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { loadDeskStudentsHttp } from "./desk-http";
 import { prisma } from "./prisma";
 import { dateInRange, schoolLocalTime, todayKey } from "./dates";
 import { displayTeacherName, formatAddress, locationFor } from "./format";
@@ -464,12 +465,23 @@ function deskPlan(
   return plan;
 }
 
-/** Slim school roster — page student IDs first, then details for that page only. */
+/** Slim school roster — HTTPS (same as other apps) first, Prisma pooler only as fallback. */
 export async function loadDeskStudents(
   schoolId: string,
   day = todayKey(),
   options: RosterOptions = {},
 ) {
+  const viaHttp = await loadDeskStudentsHttp(schoolId, {
+    query: options.query,
+    studentIds: options.studentIds,
+    take: options.take,
+    skip: options.skip,
+  }).catch((error) => {
+    console.error("HTTP desk load failed", error);
+    return null;
+  });
+  if (viaHttp) return viaHttp;
+
   const pageRows = await loadDeskPageIds(schoolId, options);
   const pageIds = pageRows.map((row) => row.id);
   const studentVanId: Record<string, string> = {};

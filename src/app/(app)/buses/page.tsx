@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
+import { loadRosterListHttp, loadSchoolNameHttp } from "@/lib/desk-http";
 import { prisma } from "@/lib/prisma";
 import { getSchoolIdentityById } from "@/lib/school";
 import { ImportForm } from "../students/import/ImportForm";
@@ -41,31 +42,41 @@ export default async function RosterPage({
       : {}),
   };
 
-  const [rosterRows, rosterTotal, archived, school] = await Promise.all([
-    prisma.student
-      .findMany({
-        where,
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          grade: true,
-          classroom: {
+  const httpList = await loadRosterListHttp(session.schoolId, {
+    query: needle,
+    take: ROSTER_PAGE_SIZE,
+    skip,
+  }).catch(() => null);
+
+  const [prismaRows, rosterCount, archived, school] = await Promise.all([
+    httpList
+      ? Promise.resolve([])
+      : prisma.student
+          .findMany({
+            where,
             select: {
-              teachers: {
-                select: { name: true },
-                take: 1,
-                orderBy: { name: "asc" },
+              id: true,
+              firstName: true,
+              lastName: true,
+              grade: true,
+              classroom: {
+                select: {
+                  teachers: {
+                    select: { name: true },
+                    take: 1,
+                    orderBy: { name: "asc" },
+                  },
+                },
               },
             },
-          },
-        },
-        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: ROSTER_PAGE_SIZE,
-        skip,
-      })
-      .catch(() => []),
-    prisma.student.count({ where }).catch(() => 0),
+            orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+            take: ROSTER_PAGE_SIZE,
+            skip,
+          })
+          .catch(() => []),
+    httpList
+      ? Promise.resolve(httpList.total)
+      : prisma.student.count({ where }).catch(() => 0),
     canUpload
       ? prisma.student
           .findMany({
@@ -81,8 +92,24 @@ export default async function RosterPage({
           })
           .catch(() => [])
       : Promise.resolve([]),
-    getSchoolIdentityById(session.schoolId).catch(() => null),
+    loadSchoolNameHttp(session.schoolId)
+      .then((row) => (row ? { name: row.name, logoUrl: null } : null))
+      .then(
+        async (row) =>
+          row || (await getSchoolIdentityById(session.schoolId).catch(() => null)),
+      ),
   ]);
+
+  const rosterRows = httpList
+    ? httpList.rows
+    : prismaRows.map((row) => ({
+        id: row.id,
+        firstName: row.firstName,
+        lastName: row.lastName,
+        grade: row.grade,
+        teacherName: row.classroom?.teachers[0]?.name || "—",
+      }));
+  const rosterTotal = httpList ? httpList.total : rosterCount;
 
   let students = needle
     ? await prisma.student
@@ -143,9 +170,7 @@ export default async function RosterPage({
                     </Link>
                   </td>
                   <td className="py-2 pr-3">{row.grade}</td>
-                  <td className="py-2">
-                    {row.classroom?.teachers[0]?.name || "—"}
-                  </td>
+                  <td className="py-2">{row.teacherName || "—"}</td>
                 </tr>
               ))}
               {!rosterRows.length ? (

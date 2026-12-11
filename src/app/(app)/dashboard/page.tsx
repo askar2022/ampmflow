@@ -1,6 +1,10 @@
 import { getSession } from "@/lib/auth";
 import { isAimSchool } from "@/lib/aim-fleet";
 import { todayKey } from "@/lib/dates";
+import {
+  loadBusCompanyEmailHttp,
+  loadSchoolNameHttp,
+} from "@/lib/desk-http";
 import { prisma } from "@/lib/prisma";
 import { companyFleetForSchool } from "@/lib/school-fleet";
 import { loadDeskStudents } from "@/lib/transportation";
@@ -23,12 +27,14 @@ export default async function DashboardPage({
   const query = q.trim();
   const cap = query ? SEARCH_CAP : DESK_CAP;
 
-  const school = await prisma.school
-    .findUnique({
-      where: { id: session.schoolId },
-      select: { name: true },
-    })
-    .catch(() => null);
+  const school =
+    (await loadSchoolNameHttp(session.schoolId).catch(() => null)) ||
+    (await prisma.school
+      .findUnique({
+        where: { id: session.schoolId },
+        select: { name: true },
+      })
+      .catch(() => null));
   const fleet = companyFleetForSchool(school?.name);
   const aim = isAimSchool(school?.name);
 
@@ -60,15 +66,19 @@ export default async function DashboardPage({
     }
   }
 
-  const settings = await prisma
-    .$queryRaw<Array<{ busCompanyEmail: string }>>`
-      SELECT "busCompanyEmail"
-      FROM "SchoolSettings"
-      WHERE "schoolId" = ${session.schoolId}
-      LIMIT 1
-    `
-    .catch(() => [] as Array<{ busCompanyEmail: string }>);
-  busCompanyEmail = settings[0]?.busCompanyEmail || "";
+  busCompanyEmail =
+    (await loadBusCompanyEmailHttp(session.schoolId).catch(() => "")) ||
+    (
+      await prisma
+        .$queryRaw<Array<{ busCompanyEmail: string }>>`
+          SELECT "busCompanyEmail"
+          FROM "SchoolSettings"
+          WHERE "schoolId" = ${session.schoolId}
+          LIMIT 1
+        `
+        .catch(() => [] as Array<{ busCompanyEmail: string }>)
+    )[0]?.busCompanyEmail ||
+    "";
 
   const fromPlans = [
     ...new Set(
