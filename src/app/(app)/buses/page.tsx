@@ -2,7 +2,6 @@ import Link from "next/link";
 import { getSession } from "@/lib/auth";
 import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
-import { withRetry } from "@/lib/retry";
 import { todayKey } from "@/lib/dates";
 import { getSchoolIdentityById } from "@/lib/school";
 import { countDeskStudents, loadDeskStudents } from "@/lib/transportation";
@@ -39,34 +38,51 @@ export default async function RosterPage({
   let rosterRows: Awaited<ReturnType<typeof loadDeskStudents>>["students"] = [];
   let rosterTotal = 0;
   try {
-    students = await withRetry(() =>
-      prisma.student.count({
-        where: { schoolId: session.schoolId, active: true },
-      }),
-    );
-    rosterTotal = await countDeskStudents(session.schoolId, {
-      query: query || undefined,
-    });
-    const pages = Math.max(1, Math.ceil(rosterTotal / ROSTER_PAGE_SIZE));
-    const safePage = Math.min(page, pages);
-    rosterRows = (
-      await loadDeskStudents(session.schoolId, todayKey(), {
+    const skip = (page - 1) * ROSTER_PAGE_SIZE;
+    const [desk, archivedRows, schoolRow] = await Promise.all([
+      loadDeskStudents(session.schoolId, todayKey(), {
         query: query || undefined,
         take: ROSTER_PAGE_SIZE,
-        skip: (safePage - 1) * ROSTER_PAGE_SIZE,
-      })
-    ).students;
-    archived = await prisma.student
-      .findMany({
-        where: { schoolId: session.schoolId, active: false },
-        select: { id: true, firstName: true, lastName: true, grade: true },
-        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-        take: 200,
-      })
-      .catch(() => []);
-    school = await getSchoolIdentityById(session.schoolId);
+        skip,
+      }),
+      prisma.student
+        .findMany({
+          where: { schoolId: session.schoolId, active: false },
+          select: { id: true, firstName: true, lastName: true, grade: true },
+          orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+          take: 200,
+        })
+        .catch(() => []),
+      getSchoolIdentityById(session.schoolId),
+    ]);
+    rosterRows = desk.students;
+    rosterTotal = desk.total;
+    if (!rosterRows.length && skip > 0) {
+      rosterTotal = await countDeskStudents(session.schoolId, {
+        query: query || undefined,
+      });
+      const pages = Math.max(1, Math.ceil(rosterTotal / ROSTER_PAGE_SIZE));
+      const safePage = Math.min(page, pages);
+      rosterRows = (
+        await loadDeskStudents(session.schoolId, todayKey(), {
+          query: query || undefined,
+          take: ROSTER_PAGE_SIZE,
+          skip: (safePage - 1) * ROSTER_PAGE_SIZE,
+        })
+      ).students;
+    }
+    students = query
+      ? await prisma.student
+          .count({
+            where: { schoolId: session.schoolId, active: true },
+          })
+          .catch(() => rosterTotal)
+      : rosterTotal;
+    archived = archivedRows;
+    school = schoolRow;
   } catch (error) {
     if (isNextNavigation(error)) throw error;
+    console.error("Roster load failed", error);
     return <PageBusy title="Roster is busy" href="/buses" />;
   }
 

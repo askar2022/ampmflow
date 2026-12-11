@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { dateInRange, schoolLocalTime, todayKey } from "./dates";
+import { withRetry } from "./retry";
 import { displayTeacherName, formatAddress, locationFor } from "./format";
 import type {
   Destination,
@@ -349,6 +350,7 @@ type DeskSqlRow = {
   daycareCity: string | null;
   daycareState: string | null;
   daycareZip: string | null;
+  rosterTotal?: number | bigint | null;
 };
 
 type DeskPlanSqlRow = {
@@ -400,6 +402,14 @@ function rosterWhereSql(schoolId: string, options: RosterOptions = {}) {
   return Prisma.join(parts, " AND ");
 }
 
+/** Postgres rejects parameterized LIMIT/OFFSET from Prisma.sql. */
+function sqlLimit(options: RosterOptions) {
+  if (options.take == null) return Prisma.empty;
+  const take = Math.max(0, Math.floor(Number(options.take)));
+  const skip = Math.max(0, Math.floor(Number(options.skip ?? 0)));
+  return Prisma.raw(`LIMIT ${take} OFFSET ${skip}`);
+}
+
 export async function countDeskStudents(
   schoolId: string,
   options: RosterOptions = {},
@@ -445,11 +455,7 @@ export async function loadDeskStudents(
   options: RosterOptions = {},
 ) {
   const whereSql = rosterWhereSql(schoolId, options);
-  const limitSql =
-    options.take != null
-      ? Prisma.sql`LIMIT ${options.take} OFFSET ${options.skip ?? 0}`
-      : Prisma.empty;
-  const rows = await prisma.$queryRaw<DeskSqlRow[]>`
+  const rows = await withRetry(() => prisma.$queryRaw<DeskSqlRow[]>`
     SELECT
       s.id,
       s."studentId",
@@ -478,7 +484,8 @@ export async function loadDeskStudents(
       da.line1 AS "daycareLine1",
       da.city AS "daycareCity",
       da.state AS "daycareState",
-      da.zip AS "daycareZip"
+      da.zip AS "daycareZip",
+      COUNT(*) OVER()::int AS "rosterTotal"
     FROM "Student" s
     LEFT JOIN "Classroom" c ON c.id = s."classroomId"
     LEFT JOIN LATERAL (
@@ -493,21 +500,22 @@ export async function loadDeskStudents(
     LEFT JOIN "Address" da ON da.id = d."addressId"
     WHERE ${whereSql}
     ORDER BY s."lastName", s."firstName"
-    ${limitSql}
-  `;
+    ${sqlLimit(options)}
+  `);
 
   const studentVanId = Object.fromEntries(
     rows
       .filter((row) => row.vehicleId)
       .map((row) => [row.id, row.vehicleId as string]),
   );
+  const total = Number(rows[0]?.rosterTotal ?? rows.length);
   if (!rows.length) {
-    return { students: [] as EffectiveStudent[], studentVanId };
+    return { students: [] as EffectiveStudent[], studentVanId, total: 0 };
   }
 
   const ids = Prisma.join(rows.map((row) => row.id));
   const [assignments, temps] = await Promise.all([
-    prisma.$queryRaw<DeskPlanSqlRow[]>`
+    withRetry(() => prisma.$queryRaw<DeskPlanSqlRow[]>`
       SELECT
         ta."studentId",
         ta.trip,
@@ -524,8 +532,8 @@ export async function loadDeskStudents(
       LEFT JOIN "Daycare" d ON d.id = ta."daycareId"
       LEFT JOIN "Address" ca ON ca.id = ta."customAddressId"
       WHERE ta."studentId" IN (${ids})
-    `,
-    prisma.$queryRaw<DeskPlanSqlRow[]>`
+    `),
+    withRetry(() => prisma.$queryRaw<DeskPlanSqlRow[]>`
       SELECT
         tc."studentId",
         tc.trip,
@@ -546,7 +554,7 @@ export async function loadDeskStudents(
         AND tc.status = 'APPROVED'
         AND tc."endDate" >= ${day}
         AND tc."studentId" IN (${ids})
-    `,
+    `),
   ]);
 
   const assignmentByKey = new Map<string, DeskPlanSqlRow>();
@@ -623,7 +631,7 @@ export async function loadDeskStudents(
     };
   });
 
-  return { students, studentVanId };
+  return { students, studentVanId, total };
 }
 
 export async function loadStudents(schoolId: string, day = todayKey()) {
