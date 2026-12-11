@@ -42,8 +42,34 @@ export async function loginAction(formData: FormData) {
 
   let result;
   try {
-    result = await authenticate(email, password);
-  } catch {
+    let lastError: unknown;
+    result = undefined;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        result = await authenticate(email, password);
+        lastError = undefined;
+        break;
+      } catch (error) {
+        lastError = error;
+        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+    }
+    if (!result) {
+      console.error("loginAction authenticate failed", lastError);
+      redirect(`${fail}?error=db`);
+    }
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "digest" in error &&
+      String((error as { digest?: string }).digest || "").startsWith(
+        "NEXT_REDIRECT",
+      )
+    ) {
+      throw error;
+    }
+    console.error("loginAction failed", error);
     redirect(`${fail}?error=db`);
   }
 

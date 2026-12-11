@@ -17,6 +17,11 @@ function databaseUrl() {
   if (!url || url.includes("[YOUR-PASSWORD]") || url.startsWith("http")) {
     return "";
   }
+  // Transaction pooler (6543) needs this Prisma flag. Append only — do not
+  // parse the URI or the database password can be rewritten.
+  if (/:6543(\/|\?|$)/.test(url) && !/[?&]pgbouncer=true(?:&|$)/i.test(url)) {
+    return url.includes("?") ? `${url}&pgbouncer=true` : `${url}?pgbouncer=true`;
+  }
   return url;
 }
 
