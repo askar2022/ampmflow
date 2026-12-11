@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { canManageUsers, getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
 import { approveUser, createUser, rejectUser } from "@/app/actions/users";
 import { formatDateTime } from "@/lib/dates";
@@ -22,8 +23,21 @@ import { UserRemoveButton } from "./UserRemoveButton";
 export default async function UsersPage() {
   const session = await getSession();
   if (!session || !canManageUsers(session.role)) redirect("/dashboard");
-  const [users, teachers, reminderEmails, leadershipEmails, lastEmail] =
-    await Promise.all([
+  let loaded:
+    | [
+        Awaited<ReturnType<typeof prisma.user.findMany<{ include: { teacher: true } }>>>,
+        Awaited<
+          ReturnType<
+            typeof prisma.teacher.findMany<{ include: { classroom: true } }>
+          >
+        >,
+        Awaited<ReturnType<typeof loadSavedOpsEmails>>,
+        Awaited<ReturnType<typeof loadLeadershipEmails>>,
+        Awaited<ReturnType<typeof lastOpsChangeEmail>>,
+      ]
+    | null = null;
+  try {
+    loaded = await Promise.all([
       prisma.user.findMany({
         where: { schoolId: session.schoolId },
         include: { teacher: true },
@@ -38,6 +52,12 @@ export default async function UsersPage() {
       loadLeadershipEmails(session.schoolId),
       lastOpsChangeEmail(session.schoolId),
     ]);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Users is busy" href="/admin/users" />;
+  }
+  const [users, teachers, reminderEmails, leadershipEmails, lastEmail] =
+    loaded;
   const pending = users.filter((user) => user.role === PENDING_ROLE);
   const schoolUsers = users.filter(
     (user) =>
@@ -139,7 +159,10 @@ export default async function UsersPage() {
                 ) : null}
               </div>
               <div className="mt-4 border-t border-line pt-4">
-                <UserPasswordField id={user.id} />
+                <UserPasswordField
+                  id={user.id}
+                  company={user.role === "BUS_COMPANY"}
+                />
               </div>
             </li>
           ))}

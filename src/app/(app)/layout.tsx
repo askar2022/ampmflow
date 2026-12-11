@@ -19,7 +19,7 @@ export default async function AppLayout({
     session.role === "ADMINISTRATOR"
       ? isPlatformAdmin(session)
       : Promise.resolve(false),
-  ]);
+  ]).catch(() => [null, false] as [null, false]);
   const headerName = session.name;
 
   // Sankofa is no longer the platform hub — hide Add schools on that desk.

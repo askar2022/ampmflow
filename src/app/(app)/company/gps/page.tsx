@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
 import { LiveGpsBoard } from "@/components/LiveGpsBoard";
 import { todayKey } from "@/lib/dates";
@@ -24,7 +25,13 @@ export default async function CompanyLiveGpsPage({
   if (session.role !== "BUS_COMPANY") redirect("/gps");
 
   const { school: wanted } = await searchParams;
-  const schools = await loadCompanySchools(session);
+  let schools: Awaited<ReturnType<typeof loadCompanySchools>> = [];
+  try {
+    schools = await loadCompanySchools(session);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Live GPS is busy" href="/company/gps" />;
+  }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
     schools[0];
@@ -42,7 +49,12 @@ export default async function CompanyLiveGpsPage({
 
   const day = todayKey();
   const fleet = companyFleetForSchool(selected.name);
-  const [routes, feed, arrivals, arrivalDays] = await Promise.all([
+  let routes: Array<{ number: string }> = [];
+  let feed: Awaited<ReturnType<typeof fetchOneStepLiveBuses>>;
+  let arrivals: Awaited<ReturnType<typeof loadGpsArrivals>> = [];
+  let arrivalDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
+  try {
+    [routes, feed, arrivals, arrivalDays] = await Promise.all([
     fleet?.locked
       ? Promise.resolve(fleet.buses.map((number) => ({ number })))
       : prisma.busRoute.findMany({
@@ -60,7 +72,11 @@ export default async function CompanyLiveGpsPage({
     })),
     loadGpsArrivals({ schoolId: selected.id, dayKey: day }),
     loadGpsArrivalDays(selected.id),
-  ]);
+    ]);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Live GPS is busy" href="/company/gps" />;
+  }
 
   const aimSchool = /aim/i.test(selected.name);
   if (feed.live && aimSchool) {

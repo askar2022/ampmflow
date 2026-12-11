@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
 import { loadLateRides } from "@/lib/late-alert";
 import { loadLateAlertStaffPhones } from "@/lib/late-alert-staff";
@@ -15,7 +16,13 @@ export default async function CompanyLateAlertPage({
   if (session.role !== "BUS_COMPANY") redirect("/changes");
 
   const { school: wanted } = await searchParams;
-  const schools = await loadCompanySchools(session);
+  let schools: Awaited<ReturnType<typeof loadCompanySchools>> = [];
+  try {
+    schools = await loadCompanySchools(session);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Late Bus Alert is busy" href="/company/alerts" />;
+  }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
     schools[0];
@@ -34,10 +41,17 @@ export default async function CompanyLateAlertPage({
     );
   }
 
-  const [rides, staffPhones] = await Promise.all([
-    loadLateRides(selected.id),
-    loadLateAlertStaffPhones(selected.id),
-  ]);
+  let rides: Awaited<ReturnType<typeof loadLateRides>>;
+  let staffPhones: Awaited<ReturnType<typeof loadLateAlertStaffPhones>>;
+  try {
+    [rides, staffPhones] = await Promise.all([
+      loadLateRides(selected.id),
+      loadLateAlertStaffPhones(selected.id),
+    ]);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Late Bus Alert is busy" href="/company/alerts" />;
+  }
 
   return (
     <LateAlertBoard

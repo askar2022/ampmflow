@@ -1,4 +1,5 @@
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
 import { loadStudents } from "@/lib/transportation";
 import { loadChangeEvents } from "@/lib/operations";
@@ -11,20 +12,26 @@ export default async function TeacherPage() {
   const session = await getSession();
   if (!session) return null;
 
-  let students = await loadStudents(session.schoolId);
+  let students: Awaited<ReturnType<typeof loadStudents>> = [];
   let heading = "School dismissal list";
-  if (session.teacherId) {
-    const teacher = await prisma.teacher.findUnique({
-      where: { id: session.teacherId },
-      include: { classroom: true },
-    });
-    if (teacher) {
-      students = students.filter((s) => s.classroomId === teacher.classroomId);
-      heading = `${teacher.name} · ${teacher.classroom.name}`;
+  let events: Awaited<ReturnType<typeof loadChangeEvents>> = [];
+  try {
+    students = await loadStudents(session.schoolId);
+    if (session.teacherId) {
+      const teacher = await prisma.teacher.findUnique({
+        where: { id: session.teacherId },
+        include: { classroom: true },
+      });
+      if (teacher) {
+        students = students.filter((s) => s.classroomId === teacher.classroomId);
+        heading = `${teacher.name} · ${teacher.classroom.name}`;
+      }
     }
+    events = await loadChangeEvents(session.schoolId);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Classroom is busy" href="/teacher" />;
   }
-
-  const events = await loadChangeEvents(session.schoolId);
   const pending = events
     .filter((event) =>
       event.acknowledgments.some(

@@ -98,23 +98,27 @@ export async function createUser(formData: FormData): Promise<void> {
   revalidatePath("/admin/users");
 }
 
-export async function resetUserPassword(formData: FormData): Promise<void> {
+export async function resetUserPassword(formData: FormData): Promise<{
+  ok: boolean;
+  company?: boolean;
+  error?: string;
+}> {
   const session = await getSession();
   if (!session || !canManageUsers(session.role)) {
-    return;
+    return { ok: false, error: "Only administrators can change passwords." };
   }
 
   const id = String(formData.get("id") || "");
   const password = String(formData.get("password") || "");
   if (!id || password.length < 4) {
-    return;
+    return { ok: false, error: "Password must be at least 4 characters." };
   }
 
   const user = await prisma.user.findFirst({
     where: { id, schoolId: session.schoolId },
   });
   if (!user || user.role === PENDING_ROLE) {
-    return;
+    return { ok: false, error: "That user was not found at this school." };
   }
 
   await prisma.user.update({
@@ -129,6 +133,7 @@ export async function resetUserPassword(formData: FormData): Promise<void> {
   });
 
   revalidatePath("/admin/users");
+  return { ok: true, company: user.role === "BUS_COMPANY" };
 }
 
 export async function toggleUserAction(formData: FormData) {
@@ -458,13 +463,17 @@ export async function resetSchoolLoginPassword(formData: FormData) {
 
   const id = String(formData.get("userId") || "");
   const password = String(formData.get("password") || "");
-  if (!id || password.length < 8) return;
+  if (!id || password.length < 8) {
+    redirect("/platform?error=password");
+  }
 
   const user = await prisma.user.findUnique({
     where: { id },
     select: { id: true, name: true, email: true, role: true, schoolId: true },
   });
-  if (!user) return;
+  if (!user) {
+    redirect("/platform?error=password");
+  }
 
   await prisma.user.update({
     where: { id: user.id },
@@ -476,4 +485,9 @@ export async function resetSchoolLoginPassword(formData: FormData) {
     newPlan: { name: user.name, email: user.email, role: user.role },
   });
   revalidatePath("/platform");
+  redirect(
+    user.role === "BUS_COMPANY"
+      ? "/platform?saved=companypass"
+      : "/platform?saved=password",
+  );
 }

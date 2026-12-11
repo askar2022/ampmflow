@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { LiveGpsBoard } from "@/components/LiveGpsBoard";
 import { todayKey } from "@/lib/dates";
 import {
@@ -16,7 +17,12 @@ export default async function LiveGpsPage() {
   if (!session) return null;
 
   const day = todayKey();
-  const [school, routes, arrivals, arrivalDays] = await Promise.all([
+  let school: { name: string } | null = null;
+  let routes: Array<{ number: string }> = [];
+  let arrivals: Awaited<ReturnType<typeof loadGpsArrivals>> = [];
+  let arrivalDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
+  try {
+    [school, routes, arrivals, arrivalDays] = await Promise.all([
     prisma.school.findUnique({
       where: { id: session.schoolId },
       select: { name: true },
@@ -28,7 +34,11 @@ export default async function LiveGpsPage() {
     }),
     loadGpsArrivals({ schoolId: session.schoolId, dayKey: day }),
     loadGpsArrivalDays(session.schoolId),
-  ]);
+    ]);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Live GPS is busy" href="/gps" />;
+  }
 
   const feed = await fetchOneStepLiveBuses(school?.name).catch(() => ({
     configured: false,

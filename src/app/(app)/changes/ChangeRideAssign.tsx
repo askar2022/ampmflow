@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { CircleCheck, Pencil } from "lucide-react";
 import { nearbyAssignmentSuggestion } from "@/app/actions/nearby-assignment";
 import {
   assignRequestedBus,
@@ -426,11 +427,16 @@ export function ChangeRideAssign({
                 : [],
           );
         }}
-        className={`rounded-full px-4 py-2 text-sm font-semibold ${
+        className={`inline-flex h-10 w-full items-center justify-center gap-2 rounded-[8px] px-3 text-sm font-semibold whitespace-nowrap ${
           changed ? "bg-green text-white" : "bg-yellow text-white"
         }`}
       >
-        {changed ? "Changed" : "Need Update"}
+        {changed ? (
+          <CircleCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
+        )}
+        {changed ? "Updated" : "Update Request"}
       </button>
 
       {open ? (

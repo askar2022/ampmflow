@@ -83,6 +83,26 @@ export default async function PlatformSchoolsPage({
           </form>
         </div>
 
+        {saved === "companypass" ? (
+          <p className="rounded-[16px] bg-white px-4 py-3 text-sm font-medium text-teal-deep shadow-[0_16px_48px_rgba(15,23,42,0.08)]">
+            Bus company password saved. Sign in at {companyLogin} with that
+            company’s email — not the school email.
+          </p>
+        ) : saved === "password" ? (
+          <p className="rounded-[16px] bg-white px-4 py-3 text-sm font-medium text-teal-deep shadow-[0_16px_48px_rgba(15,23,42,0.08)]">
+            School password saved. That person signs in on the school page, not
+            the bus company page.
+          </p>
+        ) : saved === "company" ? (
+          <p className="rounded-[16px] bg-white px-4 py-3 text-sm font-medium text-teal-deep shadow-[0_16px_48px_rgba(15,23,42,0.08)]">
+            The bus company is saved. It will show under Bus companies below.
+          </p>
+        ) : error === "password" ? (
+          <p className="rounded-[16px] bg-white px-4 py-3 text-sm font-medium text-red shadow-[0_16px_48px_rgba(15,23,42,0.08)]">
+            Password was not saved. Use 8 or more characters.
+          </p>
+        ) : null}
+
         <section className="rounded-[20px] border border-[#e8e8ea] bg-white p-6 shadow-[0_16px_48px_rgba(15,23,42,0.08)]">
           <h2 className="text-lg font-semibold text-navy">Add a school</h2>
           <p className="mt-2 text-sm leading-6 text-[#4b5563]">
@@ -137,11 +157,6 @@ export default async function PlatformSchoolsPage({
             temporary name now and change it later under Bus companies.
           </p>
           <p className="mt-2 break-all text-sm text-[#4b5563]">{companyLogin}</p>
-          {saved === "company" ? (
-            <p className="mt-3 text-sm font-medium text-teal-deep">
-              The bus company is saved. It will show under Bus companies below.
-            </p>
-          ) : null}
           {error === "exists" ? (
             <p className="mt-3 text-sm text-red">
               That email is already a school or AMPM Flow login. Use the bus
@@ -160,6 +175,10 @@ export default async function PlatformSchoolsPage({
             <p className="mt-3 text-sm text-red">
               Could not save the bus company.
               {detail ? ` ${detail}` : " Try a new company email."}
+            </p>
+          ) : error === "password" ? (
+            <p className="mt-3 text-sm text-red">
+              Password was not saved. Use 8 or more characters.
             </p>
           ) : null}
           {schools.length ? (
@@ -315,6 +334,10 @@ export default async function PlatformSchoolsPage({
                         Save schools
                       </button>
                     </form>
+                    <p className="mt-2 text-sm text-[#4b5563]">
+                      Sign in at {companyLogin} with {row.email}. School staff
+                      use a different email.
+                    </p>
                     <form
                       action={resetSchoolLoginPassword}
                       className="mt-2 flex flex-wrap gap-2"
@@ -325,11 +348,11 @@ export default async function PlatformSchoolsPage({
                         type="password"
                         required
                         minLength={8}
-                        placeholder="New password (8+ characters)"
+                        placeholder="New bus password (8+ characters)"
                         className="min-w-[180px] flex-1 rounded-xl border border-line px-3 py-2 text-sm"
                       />
                       <button className="rounded-xl bg-navy px-3 py-2 text-sm font-semibold text-white">
-                        Set new password
+                        Set bus password
                       </button>
                     </form>
                   </li>

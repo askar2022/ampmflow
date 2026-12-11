@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
 import { getSchoolIdentityById } from "@/lib/school";
 import { ImportForm } from "../students/import/ImportForm";
@@ -15,7 +16,16 @@ export default async function RosterPage() {
 
   const canUpload =
     session.role === "ADMINISTRATOR" || session.role === "COORDINATOR";
-  const [students, archived, school] = await Promise.all([
+  let students = 0;
+  let archived: Array<{
+    id: string;
+    firstName: string;
+    lastName: string;
+    grade: string;
+  }> = [];
+  let school: Awaited<ReturnType<typeof getSchoolIdentityById>> = null;
+  try {
+    [students, archived, school] = await Promise.all([
     prisma.student.count({
       where: { schoolId: session.schoolId, active: true },
     }),
@@ -25,7 +35,11 @@ export default async function RosterPage() {
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
     }),
     getSchoolIdentityById(session.schoolId),
-  ]);
+    ]);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Roster is busy" href="/buses" />;
+  }
 
   return (
     <div className="space-y-6">

@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
 import { loadPrintDriverLists } from "@/lib/ridership";
 import { companyFleetForSchool } from "@/lib/school-fleet";
@@ -43,7 +44,13 @@ function PrintShell({
 }
 
 async function CompanyPrintLists({ schoolId }: { schoolId: string }) {
-  const lists = await loadPrintDriverLists(schoolId);
+  let lists: Awaited<ReturnType<typeof loadPrintDriverLists>>;
+  try {
+    lists = await loadPrintDriverLists(schoolId);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Print list is busy" href="/company/print" />;
+  }
 
   return (
     <DriverLists
@@ -67,7 +74,13 @@ export default async function CompanyPrintPage({
   if (session.role !== "BUS_COMPANY") redirect("/print");
 
   const { school: wanted } = await searchParams;
-  const schools = await loadCompanySchools(session);
+  let schools: Awaited<ReturnType<typeof loadCompanySchools>> = [];
+  try {
+    schools = await loadCompanySchools(session);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Print list is busy" href="/company/print" />;
+  }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
     schools[0];

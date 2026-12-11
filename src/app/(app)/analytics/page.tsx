@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { loadCoordinatorAnalytics } from "@/lib/analytics";
 import { todayKey } from "@/lib/dates";
 import {
@@ -24,15 +25,24 @@ export default async function AnalyticsPage() {
   }
 
   const day = todayKey();
-  const [school, data, gpsRows, gpsDays] = await Promise.all([
-    prisma.school.findUnique({
-      where: { id: session.schoolId },
-      select: { name: true },
-    }),
-    loadCoordinatorAnalytics(session.schoolId),
-    loadGpsTripReport({ schoolId: session.schoolId, dayKey: day }),
-    loadGpsArrivalDays(session.schoolId),
-  ]);
+  let school: { name: string } | null = null;
+  let data: Awaited<ReturnType<typeof loadCoordinatorAnalytics>>;
+  let gpsRows: Awaited<ReturnType<typeof loadGpsTripReport>> = [];
+  let gpsDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
+  try {
+    [school, data, gpsRows, gpsDays] = await Promise.all([
+      prisma.school.findUnique({
+        where: { id: session.schoolId },
+        select: { name: true },
+      }),
+      loadCoordinatorAnalytics(session.schoolId),
+      loadGpsTripReport({ schoolId: session.schoolId, dayKey: day }),
+      loadGpsArrivalDays(session.schoolId),
+    ]);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Analytics is busy" href="/analytics" />;
+  }
 
   const aimSchool = Boolean(school?.name && /aim/i.test(school.name));
   // GPS snapshot is optional for Analytics — never block the page on OneStep.

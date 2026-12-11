@@ -365,20 +365,31 @@ function changeListCompat(students: EffectiveStudent[]) {
 export async function loadStudents(schoolId: string, day = todayKey()) {
   // Schema is already migrated in production — do not DDL on every Front Desk open.
   // Only keep temp changes that still cover today (big win on large schools).
-  const rows = await prisma.student.findMany({
-    where: { schoolId, active: true },
-    include: deskStudentInclude(day),
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-  });
-  const students: EffectiveStudent[] = [];
-  for (const row of rows) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      students.push(toEffective(row as unknown as NonNullable<StudentRecord>, day));
-    } catch {
-      // Skip a bad roster row so one broken import cannot crash Front Desk.
+      const rows = await prisma.student.findMany({
+        where: { schoolId, active: true },
+        include: deskStudentInclude(day),
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      });
+      const students: EffectiveStudent[] = [];
+      for (const row of rows) {
+        try {
+          students.push(
+            toEffective(row as unknown as NonNullable<StudentRecord>, day),
+          );
+        } catch {
+          // Skip a bad roster row so one broken import cannot crash Front Desk.
+        }
+      }
+      return students;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
     }
   }
-  return students;
+  throw lastError;
 }
 
 export async function loadStudent(id: string, day = todayKey()) {

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { RequestRecordTable } from "@/components/RequestRecordTable";
 import { loadSchoolOpenRequests } from "@/lib/school-open-requests";
 
@@ -8,7 +9,13 @@ export default async function ChangesPage() {
   if (!session) return null;
   if (session.role === "BUS_COMPANY") redirect("/company");
 
-  const open = await loadSchoolOpenRequests(session.schoolId);
+  let open: Awaited<ReturnType<typeof loadSchoolOpenRequests>> = [];
+  try {
+    open = await loadSchoolOpenRequests(session.schoolId);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Open requests are busy" href="/changes" />;
+  }
   const rows = open.map((row) => ({
     id: row.id,
     name: row.name,

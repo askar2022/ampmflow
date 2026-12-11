@@ -1,4 +1,5 @@
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { loadCheckIns, loadCompanyApprovedBuses } from "@/lib/operations";
 import { rosterChangeLabel } from "@/lib/format";
 import { LiveRefresh } from "@/components/LiveRefresh";
@@ -13,8 +14,15 @@ export default async function CheckInPage({
   if (!session) return null;
   const { bus } = await searchParams;
   const initialBus = session.assignedBus || bus || "";
-  const companyApproved = await loadCompanyApprovedBuses(session.schoolId);
-  const rows = await loadCheckIns(session.schoolId);
+  let companyApproved: Awaited<ReturnType<typeof loadCompanyApprovedBuses>>;
+  let rows: Awaited<ReturnType<typeof loadCheckIns>>;
+  try {
+    companyApproved = await loadCompanyApprovedBuses(session.schoolId);
+    rows = await loadCheckIns(session.schoolId);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Check-in is busy" href="/checkin" />;
+  }
 
   const changeNotes = Object.fromEntries(
     rows.flatMap(({ student }) => {

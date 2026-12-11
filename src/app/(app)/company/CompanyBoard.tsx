@@ -1,10 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { Eye } from "lucide-react";
 import { ChangeRideAssign } from "@/app/(app)/changes/ChangeRideAssign";
 import type { CompanySchool } from "@/lib/company-access";
 import { daycareScheduleLines } from "@/lib/daycare-days";
 import type { Trip } from "@/lib/types";
+
+const ACTION_BTN =
+  "inline-flex h-10 w-full items-center justify-center gap-2 rounded-[8px] px-3 text-sm font-semibold whitespace-nowrap";
 
 export type CompanyRequest = {
   id?: string;
@@ -87,9 +91,10 @@ function ViewRequestButton({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="min-h-[40px] rounded-full border border-navy/25 bg-white px-4 py-2 text-sm font-semibold text-navy"
+        className={`${ACTION_BTN} border border-navy/25 bg-white text-navy`}
       >
-        View request
+        <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+        View Request
       </button>
       {open ? (
         <div
@@ -144,6 +149,44 @@ function ViewRequestButton({
   );
 }
 
+function RequestActions({
+  row,
+  desk,
+}: {
+  row: CompanyRequest;
+  desk: CompanyDesk;
+}) {
+  return (
+    <div className="flex w-full flex-col gap-2 md:max-w-[13.5rem]">
+      <ViewRequestButton studentName={row.name} email={row.email} />
+      <ChangeRideAssign
+        requestId={row.id}
+        studentId={row.studentId}
+        studentName={row.name}
+        grade={row.grade}
+        request={row.request}
+        daycareSchedule={row.daycareSchedule}
+        daycareDays={row.daycareDays}
+        sitting={row.sitting}
+        effectiveDate={row.effectiveDate}
+        buses={desk.buses}
+        vans={desk.vans}
+        hideVan={desk.hideVan ?? desk.aimSchool}
+        companyAssigned={row.changed}
+        defaultTrips={row.trips}
+        parentEmail={row.notifyEmails?.parentEmail}
+        parentPhone={row.notifyEmails?.parentPhone}
+        teacherEmail={row.notifyEmails?.teacherEmail}
+        busCompanyEmail={row.notifyEmails?.busCompanyEmail}
+        coordinatorEmail={row.notifyEmails?.coordinatorEmail}
+        frontDeskEmail={row.notifyEmails?.frontDeskEmail}
+        parentPhone2={row.notifyEmails?.parentPhone2}
+        nearbyEnabled
+      />
+    </div>
+  );
+}
+
 export type CompanyDesk = {
   schoolId: string;
   schoolName: string;
@@ -176,6 +219,7 @@ export function CompanyBoard({
   }
 
   const openCount = desk.rows.filter((row) => !row.changed).length;
+  const completedCount = desk.rows.length - openCount;
 
   return (
     <div className="space-y-6">
@@ -186,7 +230,7 @@ export function CompanyBoard({
         </div>
         <p className="mt-2 max-w-2xl text-muted">
           What the school asked for — student, request, when it came in, and
-          status. Newest on top. Yellow still needs a bus
+          the action to take. Newest on top. Yellow still needs a bus
           {desk.aimSchool ? " (Bus 4, Bus 5, or the 3rd bus)" : ""}
           ; green already has your update.
         </p>
@@ -204,108 +248,71 @@ export function CompanyBoard({
             ))}
           </select>
         </label>
-        <p className="mt-3 text-sm font-semibold text-navy">
-          {desk.rows.length
-            ? `${openCount} still open · ${desk.rows.length} request${desk.rows.length === 1 ? "" : "s"} at ${desk.schoolName}`
-            : `No requests yet at ${desk.schoolName}`}
-        </p>
+        {desk.rows.length ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm font-semibold">
+            <span className="text-navy">
+              {desk.rows.length} request{desk.rows.length === 1 ? "" : "s"}
+            </span>
+            <span className="rounded-full bg-[#fff3c4] px-2.5 py-0.5 text-[#8a5a00]">
+              {openCount} pending
+            </span>
+            <span className="rounded-full bg-[#d9f3e6] px-2.5 py-0.5 text-green">
+              {completedCount} completed
+            </span>
+            <span className="text-muted">at {desk.schoolName}</span>
+          </div>
+        ) : (
+          <p className="mt-3 text-sm font-semibold text-navy">
+            No requests yet at {desk.schoolName}
+          </p>
+        )}
       </div>
 
       {desk.rows.length ? (
         <div className="overflow-hidden rounded-2xl border border-line bg-card">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="bg-paper text-sm font-bold uppercase tracking-wide text-navy">
-                <tr>
-                  <th className="px-4 py-3">Student</th>
-                  <th className="px-4 py-3">Request</th>
-                  <th className="px-4 py-3">Submitted</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {desk.rows.map((row) => {
-                  const title = requestTitleFor(row);
-                  const details = requestDetailLines(row);
-                  return (
-                    <tr
-                      key={row.id || `${row.studentId}-${row.requestDate}`}
-                      className={`border-t border-line ${
-                        row.changed ? "row-green" : "row-yellow"
-                      }`}
-                    >
-                      <td className="px-4 py-4 align-top">
-                        <div className="font-bold text-navy">{row.name}</div>
-                        <div className="mt-0.5 text-sm text-muted">
-                          Grade {row.grade || "—"}
-                        </div>
-                      </td>
-                      <td className="max-w-[340px] px-4 py-4 align-top">
-                        <div className="font-extrabold text-navy">{title}</div>
-                        {details.map((line) => (
-                          <div
-                            key={line}
-                            className="mt-1 text-sm font-semibold leading-snug text-navy/85"
-                          >
-                            {line}
-                          </div>
-                        ))}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-4 align-top font-semibold text-navy">
-                        {row.requestDate || "—"}
-                      </td>
-                      <td className="px-4 py-4 align-top">
-                        <span
-                          className={`inline-flex min-h-[32px] items-center rounded-full px-3 text-sm font-bold ${
-                            row.changed
-                              ? "bg-green text-white"
-                              : "bg-yellow text-white"
-                          }`}
-                        >
-                          {row.changed ? "Changed" : "Needs update"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 align-top">
-                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                          <ViewRequestButton
-                            studentName={row.name}
-                            email={row.email}
-                          />
-                          <ChangeRideAssign
-                            requestId={row.id}
-                            studentId={row.studentId}
-                            studentName={row.name}
-                            grade={row.grade}
-                            request={row.request}
-                            daycareSchedule={row.daycareSchedule}
-                            daycareDays={row.daycareDays}
-                            sitting={row.sitting}
-                            effectiveDate={row.effectiveDate}
-                            buses={desk.buses}
-                            vans={desk.vans}
-                            hideVan={desk.hideVan ?? desk.aimSchool}
-                            companyAssigned={row.changed}
-                            defaultTrips={row.trips}
-                            parentEmail={row.notifyEmails?.parentEmail}
-                            parentPhone={row.notifyEmails?.parentPhone}
-                            teacherEmail={row.notifyEmails?.teacherEmail}
-                            busCompanyEmail={row.notifyEmails?.busCompanyEmail}
-                            coordinatorEmail={
-                              row.notifyEmails?.coordinatorEmail
-                            }
-                            frontDeskEmail={row.notifyEmails?.frontDeskEmail}
-                            parentPhone2={row.notifyEmails?.parentPhone2}
-                            nearbyEnabled
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="hidden bg-paper text-sm font-bold uppercase tracking-wide text-navy md:grid md:grid-cols-[minmax(8rem,1.1fr)_minmax(10rem,1.6fr)_minmax(8.5rem,auto)_13.5rem]">
+            <div className="px-4 py-3">Student</div>
+            <div className="px-4 py-3">Request</div>
+            <div className="px-4 py-3">Submitted</div>
+            <div className="px-4 py-3">Action</div>
           </div>
+          {desk.rows.map((row) => {
+            const title = requestTitleFor(row);
+            const details = requestDetailLines(row);
+            return (
+              <div
+                key={row.id || `${row.studentId}-${row.requestDate}`}
+                className={`grid grid-cols-1 gap-3 border-t border-line px-4 py-4 md:grid-cols-[minmax(8rem,1.1fr)_minmax(10rem,1.6fr)_minmax(8.5rem,auto)_13.5rem] md:items-start md:gap-0 ${
+                  row.changed ? "row-green" : "row-yellow"
+                }`}
+              >
+                <div className="md:px-4 md:py-1">
+                  <div className="font-bold text-navy">{row.name}</div>
+                  <div className="mt-0.5 text-sm text-muted">
+                    Grade {row.grade || "—"}
+                  </div>
+                </div>
+                <div className="min-w-0 md:px-4 md:py-1">
+                  <div className="font-extrabold text-navy">{title}</div>
+                  {details.map((line) => (
+                    <div
+                      key={line}
+                      className="mt-1 text-sm font-semibold leading-snug text-navy/85"
+                    >
+                      {line}
+                    </div>
+                  ))}
+                </div>
+                <div className="whitespace-nowrap text-sm font-semibold text-navy md:px-4 md:py-1">
+                  <span className="md:hidden">Submitted </span>
+                  {row.requestDate || "—"}
+                </div>
+                <div className="md:px-4 md:py-1">
+                  <RequestActions row={row} desk={desk} />
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className="rounded-2xl border border-line bg-card px-4 py-6 text-sm text-muted">

@@ -17,7 +17,17 @@ function databaseUrl() {
   if (!url || url.includes("[YOUR-PASSWORD]") || url.startsWith("http")) {
     return "";
   }
-  return url;
+  // One connection per Vercel function — stops Front Desk from crashing the
+  // pooler when login and dashboard open at the same time.
+  try {
+    const parsed = new URL(url);
+    if (!parsed.searchParams.has("connection_limit")) {
+      parsed.searchParams.set("connection_limit", "1");
+    }
+    return parsed.toString();
+  } catch {
+    return url;
+  }
 }
 
 export function isDatabaseConfigured() {

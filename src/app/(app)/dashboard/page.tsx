@@ -1,5 +1,6 @@
 import { getSession } from "@/lib/auth";
 import { AIM_FLEET_LABELS, isAimSchool } from "@/lib/aim-fleet";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
 import { loadStudents } from "@/lib/transportation";
 import { ReceptionDesk } from "./ReceptionDesk";
@@ -16,42 +17,59 @@ export default async function DashboardPage({
   if (!session) return null;
   const { student: selectedId = "" } = await searchParams;
 
-  // One parallel round-trip — no fleet rewrite or settings DDL on open.
-  const [school, students, routes, vanRows, vehicleRows, settings] =
-    await Promise.all([
-      prisma.school.findUnique({
-        where: { id: session.schoolId },
-        select: { name: true },
-      }),
-      loadStudents(session.schoolId),
-      prisma.busRoute.findMany({
-        where: { schoolId: session.schoolId },
-        select: { number: true },
-        orderBy: { number: "asc" },
-      }),
-      prisma.student.findMany({
-        where: {
-          schoolId: session.schoolId,
-          active: true,
-          vehicleId: { not: null },
-        },
-        select: { id: true, vehicleId: true },
-      }),
-      prisma.$queryRaw<
-        Array<{ id: string; name: string; vehicleType: string }>
-      >`
-        SELECT "id", "name", "vehicleType"
-        FROM "TransportVehicle"
-        WHERE "schoolId" = ${session.schoolId}
-        ORDER BY "name"
-      `.catch(() => []),
-      prisma.$queryRaw<Array<{ busCompanyEmail: string }>>`
-        SELECT "busCompanyEmail"
-        FROM "SchoolSettings"
-        WHERE "schoolId" = ${session.schoolId}
-        LIMIT 1
-      `.catch(() => []),
+  let school: { name: string } | null = null;
+  let students: Awaited<ReturnType<typeof loadStudents>> = [];
+  let routes: Array<{ number: string }> = [];
+  let vanRows: Array<{ id: string; vehicleId: string | null }> = [];
+  let vehicleRows: Array<{ id: string; name: string; vehicleType: string }> =
+    [];
+  let settings: Array<{ busCompanyEmail: string }> = [];
+
+  try {
+    const loaded = await Promise.race([
+      Promise.all([
+        prisma.school.findUnique({
+          where: { id: session.schoolId },
+          select: { name: true },
+        }),
+        loadStudents(session.schoolId),
+        prisma.busRoute.findMany({
+          where: { schoolId: session.schoolId },
+          select: { number: true },
+          orderBy: { number: "asc" },
+        }),
+        prisma.student.findMany({
+          where: {
+            schoolId: session.schoolId,
+            active: true,
+            vehicleId: { not: null },
+          },
+          select: { id: true, vehicleId: true },
+        }),
+        prisma.$queryRaw<
+          Array<{ id: string; name: string; vehicleType: string }>
+        >`
+          SELECT "id", "name", "vehicleType"
+          FROM "TransportVehicle"
+          WHERE "schoolId" = ${session.schoolId}
+          ORDER BY "name"
+        `.catch(() => []),
+        prisma.$queryRaw<Array<{ busCompanyEmail: string }>>`
+          SELECT "busCompanyEmail"
+          FROM "SchoolSettings"
+          WHERE "schoolId" = ${session.schoolId}
+          LIMIT 1
+        `.catch(() => []),
+      ]),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("dashboard-timeout")), 22000),
+      ),
     ]);
+    [school, students, routes, vanRows, vehicleRows, settings] = loaded;
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Front Desk is busy" href="/dashboard" />;
+  }
 
   const aim = isAimSchool(school?.name);
 

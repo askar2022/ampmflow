@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
+import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
 import { isAimSchool } from "@/lib/aim-fleet";
 import { loadVehicles } from "@/lib/gate";
@@ -308,10 +309,14 @@ export default async function CompanyPage({
   if (session.role !== "BUS_COMPANY") redirect("/changes");
 
   const { school: wanted } = await searchParams;
-  const [schools, liveName] = await Promise.all([
-    loadCompanySchools(session),
-    Promise.resolve(session.name || "Bus company"),
-  ]);
+  let schools: Awaited<ReturnType<typeof loadCompanySchools>> = [];
+  const liveName = session.name || "Bus company";
+  try {
+    schools = await loadCompanySchools(session);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Open requests are busy" href="/company" />;
+  }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
     schools[0];
@@ -328,7 +333,13 @@ export default async function CompanyPage({
     );
   }
 
-  const desk = await loadSchoolDesk(selected);
+  let desk: CompanyDesk;
+  try {
+    desk = await loadSchoolDesk(selected);
+  } catch (error) {
+    if (isNextNavigation(error)) throw error;
+    return <PageBusy title="Open requests are busy" href="/company" />;
+  }
 
   return (
     <CompanyBoard
