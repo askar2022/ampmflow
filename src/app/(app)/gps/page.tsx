@@ -10,7 +10,7 @@ import {
   recordLiveGpsBuses,
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses } from "@/lib/onestep-gps";
-import { prisma } from "@/lib/prisma";
+import { isDatabaseConfigured, prisma } from "@/lib/prisma";
 import { companyFleetForSchool } from "@/lib/school-fleet";
 
 export default async function LiveGpsPage() {
@@ -22,23 +22,26 @@ export default async function LiveGpsPage() {
   let routes: Array<{ number: string }> = [];
   let arrivals: Awaited<ReturnType<typeof loadGpsArrivals>> = [];
   let arrivalDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
-  school =
-    (await loadSchoolNameHttp(session.schoolId).catch(() => null)) ||
-    (await prisma.school
+  school = await loadSchoolNameHttp(session.schoolId).catch(() => null);
+  if (!school && isDatabaseConfigured()) {
+    school = await prisma.school
       .findUnique({
         where: { id: session.schoolId },
         select: { name: true },
       })
-      .catch(() => null));
+      .catch(() => null);
+  }
   const fleet = companyFleetForSchool(school?.name);
-  routes = fleet?.buses.map((number) => ({ number })) ||
-    (await prisma.busRoute
+  routes = fleet?.buses.map((number) => ({ number })) || [];
+  if (!routes.length && isDatabaseConfigured()) {
+    routes = await prisma.busRoute
       .findMany({
         where: { schoolId: session.schoolId },
         select: { number: true },
         orderBy: { number: "asc" },
       })
-      .catch(() => []));
+      .catch(() => []);
+  }
   arrivals = await loadGpsArrivals({
     schoolId: session.schoolId,
     dayKey: day,

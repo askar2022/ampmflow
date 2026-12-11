@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { canManageUsers, getSession } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { isDatabaseConfigured, prisma } from "@/lib/prisma";
 import { approveUser, createUser, rejectUser } from "@/app/actions/users";
 import { formatDateTime } from "@/lib/dates";
 import { roleLabel } from "@/lib/format";
@@ -37,6 +37,7 @@ export default async function UsersPage() {
       ]
     | null = null;
   try {
+    if (!isDatabaseConfigured()) throw new Error("no-database-url");
     const users = await withRetry(() =>
       prisma.user.findMany({
         where: { schoolId: session.schoolId },

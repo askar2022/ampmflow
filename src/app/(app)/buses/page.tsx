@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
 import { loadRosterListHttp, loadSchoolNameHttp } from "@/lib/desk-http";
-import { prisma } from "@/lib/prisma";
+import { isDatabaseConfigured, prisma } from "@/lib/prisma";
 import { getSchoolIdentityById } from "@/lib/school";
 import { ImportForm } from "../students/import/ImportForm";
 import { ClearRoster } from "./ClearRoster";
@@ -48,8 +48,9 @@ export default async function RosterPage({
     skip,
   }).catch(() => null);
 
+  const usePrisma = isDatabaseConfigured();
   const [prismaRows, rosterCount, archived, school] = await Promise.all([
-    httpList
+    httpList || !usePrisma
       ? Promise.resolve([])
       : prisma.student
           .findMany({
@@ -76,8 +77,10 @@ export default async function RosterPage({
           .catch(() => []),
     httpList
       ? Promise.resolve(httpList.total)
-      : prisma.student.count({ where }).catch(() => 0),
-    canUpload
+      : usePrisma
+        ? prisma.student.count({ where }).catch(() => 0)
+        : Promise.resolve(0),
+    canUpload && usePrisma
       ? prisma.student
           .findMany({
             where: { schoolId: session.schoolId, active: false },

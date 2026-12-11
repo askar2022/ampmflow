@@ -10,7 +10,7 @@ import {
   recordLiveGpsBuses,
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses } from "@/lib/onestep-gps";
-import { prisma } from "@/lib/prisma";
+import { isDatabaseConfigured, prisma } from "@/lib/prisma";
 import { AnalyticsBoard } from "./AnalyticsBoard";
 
 export default async function AnalyticsPage() {
@@ -29,14 +29,15 @@ export default async function AnalyticsPage() {
   let data: Awaited<ReturnType<typeof loadCoordinatorAnalytics>>;
   let gpsRows: Awaited<ReturnType<typeof loadGpsTripReport>> = [];
   let gpsDays: Awaited<ReturnType<typeof loadGpsArrivalDays>> = [];
-  school =
-    (await loadSchoolNameHttp(session.schoolId).catch(() => null)) ||
-    (await prisma.school
+  school = await loadSchoolNameHttp(session.schoolId).catch(() => null);
+  if (!school && isDatabaseConfigured()) {
+    school = await prisma.school
       .findUnique({
         where: { id: session.schoolId },
         select: { name: true },
       })
-      .catch(() => null));
+      .catch(() => null);
+  }
   data = await loadCoordinatorAnalytics(session.schoolId).catch((error) => {
     console.error("Analytics load failed", error);
     return {

@@ -483,6 +483,9 @@ export async function loadDeskStudents(
   if (viaHttp && (viaHttp.students.length || !isDatabaseConfigured())) {
     return viaHttp;
   }
+  if (!isDatabaseConfigured()) {
+    return viaHttp || { students: [], studentVanId: {}, total: 0 };
+  }
 
   const pageRows = await loadDeskPageIds(schoolId, options);
   const pageIds = pageRows.map((row) => row.id);
