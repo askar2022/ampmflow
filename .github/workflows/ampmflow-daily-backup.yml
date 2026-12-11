@@ -1,0 +1,145 @@
+# AMPM Flow daily backup — same pattern as ParentPickUp:
+# 1) Encrypted Postgres dump → Backblaze B2 (full reload)
+# 2) Readable Excel per school → Backblaze B2 + email inbox
+#
+# Required GitHub secrets:
+#   SUPABASE_DB_URL or DATABASE_URL  (prefer Session pooler URI, sslmode=require)
+#   BACKUP_PASSPHRASE
+#   B2_KEY_ID
+#   B2_APPLICATION_KEY
+#   B2_BUCKET_NAME
+# Optional for Excel email:
+#   RESEND_API_KEY
+#   DAILY_EXCEL_BACKUP_EMAIL   (comma-separated)
+#   RESEND_FROM                (optional From: address)
+
+name: AMPM Flow Daily Backup
+
+on:
+  schedule:
+    # 7:00 UTC daily (~1:00 AM America/Chicago standard time)
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install backup tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssl python3-pip
+          pip3 install b2
+
+      - name: Create backup filenames
+        run: |
+          TS=$(date -u +"%Y-%m-%d_%H-%M-%S")
+          STAMP=$(TZ=America/Chicago date +"%Y-%m-%d")
+          echo "BACKUP_TS=$TS" >> "$GITHUB_ENV"
+          echo "DATE_STAMP=$STAMP" >> "$GITHUB_ENV"
+          echo "BACKUP_FILE=ampmflow-db-$TS.sql" >> "$GITHUB_ENV"
+
+      # Prefer Session pooler URI (not db.*.supabase.co direct).
+      # GitHub runners often cannot reach the direct host (IPv6 / network unreachable).
+      - name: Export database
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          mkdir -p backups
+          DB_URL="${SUPABASE_DB_URL:-$DATABASE_URL}"
+          if [ -z "$DB_URL" ]; then
+            echo "Missing SUPABASE_DB_URL or DATABASE_URL secret"
+            exit 1
+          fi
+          if [[ "$DB_URL" != *"sslmode="* ]]; then
+            if [[ "$DB_URL" == *"?"* ]]; then
+              DB_URL="${DB_URL}&sslmode=require"
+            else
+              DB_URL="${DB_URL}?sslmode=require"
+            fi
+          fi
+          docker run --rm \
+            -e SUPABASE_DB_URL="$DB_URL" \
+            postgres:17 \
+            bash -lc 'pg_dump "$SUPABASE_DB_URL"' > "backups/$BACKUP_FILE"
+
+      - name: Compress backup
+        run: |
+          gzip "backups/$BACKUP_FILE"
+          echo "BACKUP_GZ=$BACKUP_FILE.gz" >> "$GITHUB_ENV"
+
+      - name: Encrypt backup
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "Missing BACKUP_PASSPHRASE secret"
+            exit 1
+          fi
+          openssl enc -aes-256-cbc -salt -pbkdf2 \
+            -in "backups/$BACKUP_GZ" \
+            -out "backups/$BACKUP_GZ.enc" \
+            -pass env:BACKUP_PASSPHRASE
+          echo "BACKUP_ENC=$BACKUP_GZ.enc" >> "$GITHUB_ENV"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install app deps
+        run: npm ci
+
+      - name: Build Excel backups and email
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          DATABASE_URL_SECRET: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DAILY_EXCEL_BACKUP_EMAIL: ${{ secrets.DAILY_EXCEL_BACKUP_EMAIL }}
+          RESEND_FROM: ${{ secrets.RESEND_FROM }}
+        run: |
+          DB_URL="${SUPABASE_DB_URL:-$DATABASE_URL_SECRET}"
+          if [ -z "$DB_URL" ]; then
+            echo "Missing SUPABASE_DB_URL or DATABASE_URL secret"
+            exit 1
+          fi
+          if [[ "$DB_URL" != *"sslmode="* ]]; then
+            if [[ "$DB_URL" == *"?"* ]]; then
+              DB_URL="${DB_URL}&sslmode=require"
+            else
+              DB_URL="${DB_URL}?sslmode=require"
+            fi
+          fi
+          export DATABASE_URL="$DB_URL"
+          npx prisma generate
+          npx tsx scripts/daily-excel-backup.ts
+
+      - name: Upload to Backblaze B2
+        env:
+          B2_APPLICATION_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+        run: |
+          if [ -z "$B2_APPLICATION_KEY_ID" ] || [ -z "$B2_APPLICATION_KEY" ] || [ -z "$B2_BUCKET_NAME" ]; then
+            echo "Missing B2_KEY_ID, B2_APPLICATION_KEY, or B2_BUCKET_NAME"
+            exit 1
+          fi
+          b2 account authorize "$B2_APPLICATION_KEY_ID" "$B2_APPLICATION_KEY"
+          b2 upload-file "$B2_BUCKET_NAME" "backups/$BACKUP_ENC" "ampmflow/database/daily/$BACKUP_ENC"
+          shopt -s nullglob
+          for file in backups/ampmflow-*-"$DATE_STAMP".xlsx; do
+            name=$(basename "$file")
+            b2 upload-file "$B2_BUCKET_NAME" "$file" "ampmflow/excel/daily/$name"
+          done
+
+      - name: Backup summary
+        run: |
+          echo "SQL (encrypted): ampmflow/database/daily/$BACKUP_ENC"
+          echo "Excel folder: ampmflow/excel/daily/"
+          ls -la backups || true

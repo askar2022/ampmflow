@@ -39,6 +39,9 @@ yarn-error.log*
 /prisma/*.db
 /prisma/*.db-journal
 
+# local / CI backup artifacts
+/backups/
+
 # vercel
 .vercel
 
