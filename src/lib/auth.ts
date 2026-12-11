@@ -167,6 +167,7 @@ async function findLoginUser(email: string) {
       };
     }
   }
+  if (!isDatabaseConfigured()) return null;
   return prisma.user.findUnique({
     where: { email: normalized },
     select: {

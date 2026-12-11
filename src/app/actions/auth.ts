@@ -18,6 +18,7 @@ import {
 import { isDatabaseConfigured } from "@/lib/prisma";
 import { prisma } from "@/lib/prisma";
 import { findSchoolBySlug, schoolLoginPath } from "@/lib/school-slug";
+import { supabaseConfigured } from "@/lib/supabase-admin";
 
 export async function loginAction(formData: FormData) {
   const slug = String(formData.get("schoolSlug") || "").trim();
@@ -33,7 +34,7 @@ export async function loginAction(formData: FormData) {
         ? "/buscompany"
         : "/login";
 
-  if (!isDatabaseConfigured()) {
+  if (!supabaseConfigured() && !isDatabaseConfigured()) {
     redirect(`${fail}?error=db`);
   }
 
