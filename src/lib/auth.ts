@@ -2,7 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { isPlatformAdminEmail } from "./platform";
-import { prisma } from "./prisma";
+import { isDatabaseConfigured, prisma } from "./prisma";
 import { supabaseAdmin } from "./supabase-admin";
 import { PENDING_ROLE, type Role, type SessionUser } from "./types";
 
@@ -108,13 +108,15 @@ let firstSchoolIdCache: Promise<string | null> | null = null;
 
 function firstSchoolId() {
   if (!firstSchoolIdCache) {
-    firstSchoolIdCache = prisma.school
-      .findFirst({
-        orderBy: { createdAt: "asc" },
-        select: { id: true },
-      })
-      .then((row) => row?.id || null)
-      .catch(() => null);
+    firstSchoolIdCache = isDatabaseConfigured()
+      ? prisma.school
+          .findFirst({
+            orderBy: { createdAt: "asc" },
+            select: { id: true },
+          })
+          .then((row) => row?.id || null)
+          .catch(() => null)
+      : Promise.resolve(null);
   }
   return firstSchoolIdCache;
 }

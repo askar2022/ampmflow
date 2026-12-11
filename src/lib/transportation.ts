@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { loadDeskStudentsHttp } from "./desk-http";
-import { prisma } from "./prisma";
+import { isDatabaseConfigured, prisma } from "./prisma";
 import { dateInRange, schoolLocalTime, todayKey } from "./dates";
 import { displayTeacherName, formatAddress, locationFor } from "./format";
 import type {
@@ -480,7 +480,9 @@ export async function loadDeskStudents(
     console.error("HTTP desk load failed", error);
     return null;
   });
-  if (viaHttp) return viaHttp;
+  if (viaHttp && (viaHttp.students.length || !isDatabaseConfigured())) {
+    return viaHttp;
+  }
 
   const pageRows = await loadDeskPageIds(schoolId, options);
   const pageIds = pageRows.map((row) => row.id);

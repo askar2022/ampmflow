@@ -1,4 +1,5 @@
-import { prisma } from "@/lib/prisma";
+import { loadSchoolNameHttp } from "@/lib/desk-http";
+import { isDatabaseConfigured } from "@/lib/prisma";
 
 export const APP_NAME = "AMPM Flow";
 export const APP_SUBTITLE = "Student Transportation & Dismissal";
@@ -60,6 +61,8 @@ function identityFromRecord(school: {
 }
 
 export async function getSchoolIdentity(): Promise<SchoolIdentity | null> {
+  if (!isDatabaseConfigured()) return null;
+  const { prisma } = await import("@/lib/prisma");
   try {
     const school = await prisma.school.findFirst({
       select: { name: true, logoUrl: true },
@@ -67,21 +70,17 @@ export async function getSchoolIdentity(): Promise<SchoolIdentity | null> {
     });
     return school ? identityFromRecord(school) : null;
   } catch {
-    try {
-      const school = await prisma.school.findFirst({
-        select: { name: true },
-        orderBy: { createdAt: "asc" },
-      });
-      return school ? identityFromRecord(school) : null;
-    } catch {
-      return null;
-    }
+    return null;
   }
 }
 
 export async function getSchoolIdentityById(
   schoolId: string,
 ): Promise<SchoolIdentity | null> {
+  const viaHttp = await loadSchoolNameHttp(schoolId).catch(() => null);
+  if (viaHttp?.name) return identityFromRecord({ name: viaHttp.name });
+  if (!isDatabaseConfigured()) return null;
+  const { prisma } = await import("@/lib/prisma");
   try {
     const school = await prisma.school.findUnique({
       where: { id: schoolId },
@@ -89,12 +88,6 @@ export async function getSchoolIdentityById(
     });
     return school ? identityFromRecord(school) : null;
   } catch {
-    const school = await prisma.school
-      .findUnique({
-        where: { id: schoolId },
-        select: { name: true },
-      })
-      .catch(() => null);
-    return school ? identityFromRecord(school) : null;
+    return null;
   }
 }

@@ -41,6 +41,20 @@ function describeUrl(url: string) {
   }
 }
 
+function getClient() {
+  if (globalForPrisma.prisma) return globalForPrisma.prisma;
+  const url = databaseUrl();
+  if (!url) {
+    throw new Error("DATABASE_URL is not set");
+  }
+  const client = new PrismaClient({
+    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
+    datasources: { db: { url } },
+  });
+  globalForPrisma.prisma = client;
+  return client;
+}
+
 export async function checkDatabase() {
   const raw = rawDatabaseUrl();
   if (!raw) {
@@ -57,7 +71,7 @@ export async function checkDatabase() {
   let code = "";
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      await prisma.$queryRaw`SELECT 1`;
+      await getClient().$queryRaw`SELECT 1`;
       return { ok: true as const, reason: "ok" as const, host, port, code: "" };
     } catch (error) {
       code =
@@ -70,15 +84,11 @@ export async function checkDatabase() {
   return { ok: false as const, reason: "unreachable" as const, host, port, code };
 }
 
-const FALLBACK_URL = "postgresql://unused:unused@127.0.0.1:5432/unused";
-
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
-    datasources: { db: { url: databaseUrl() || FALLBACK_URL } },
-  });
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+/** Created only when a Prisma query actually runs — Front Desk HTTPS never opens it. */
+export const prisma = new Proxy({} as PrismaClient, {
+  get(_target, prop, _receiver) {
+    const client = getClient();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});
