@@ -72,7 +72,7 @@ function ViewRequestButton({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="min-h-[40px] rounded-full border border-navy/25 bg-white px-4 py-2 text-sm font-semibold text-navy"
+        className="mt-1 text-sm font-semibold text-blue underline-offset-2 hover:underline"
       >
         View request
       </button>
@@ -176,17 +176,15 @@ export function RequestRecordTable({
                       {row.requestDate || "—"}
                     </td>
                   ) : null}
-                  <td className="max-w-[320px] px-0 py-3 align-top">
+                  <td className="max-w-[360px] py-3 pr-4 align-top">
                     <div className="font-extrabold text-navy">
                       {requestLabel(row)}
                     </div>
                     {row.view ? (
-                      <div className="mt-2">
-                        <ViewRequestButton
-                          studentName={row.name}
-                          view={row.view}
-                        />
-                      </div>
+                      <ViewRequestButton
+                        studentName={row.name}
+                        view={row.view}
+                      />
                     ) : null}
                   </td>
                   <td className="px-4 py-3 align-top font-extrabold text-navy">
