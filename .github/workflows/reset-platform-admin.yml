@@ -1,15 +1,21 @@
-# Emergency: set a new password for askar@automationllc.org
-# 1) GitHub → Settings → Secrets → Actions → New secret
-#    Name: PLATFORM_ADMIN_NEW_PASSWORD
-#    Value: your new password (8+ characters)
-# 2) Actions → Reset Platform Admin Password → Run workflow
-# 3) Sign in on https://www.ampmflow.com with askar@automationllc.org
-# 4) Delete the PLATFORM_ADMIN_NEW_PASSWORD secret afterward
+# Sets askar@automationllc.org password in the SAME Supabase DB as daily backup.
+# This is not a different system — it only writes User.passwordHash correctly.
+#
+# Steps:
+# 1) Actions → Reset Platform Admin Password → Run workflow
+# 2) Type password: TempPass9922
+# 3) Run workflow → wait for green
+# 4) Sign in at https://www.ampmflow.com
 
 name: Reset Platform Admin Password
 
 on:
   workflow_dispatch:
+    inputs:
+      password:
+        description: "New password for askar@automationllc.org"
+        required: true
+        default: "TempPass9922"
 
 jobs:
   reset:
@@ -29,15 +35,15 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           DATABASE_URL_SECRET: ${{ secrets.DATABASE_URL }}
-          PLATFORM_ADMIN_NEW_PASSWORD: ${{ secrets.PLATFORM_ADMIN_NEW_PASSWORD }}
+          NEW_PASSWORD: ${{ inputs.password }}
         run: |
           DB_URL="${SUPABASE_DB_URL:-$DATABASE_URL_SECRET}"
           if [ -z "$DB_URL" ]; then
             echo "Missing SUPABASE_DB_URL or DATABASE_URL"
             exit 1
           fi
-          if [ -z "$PLATFORM_ADMIN_NEW_PASSWORD" ]; then
-            echo "Add GitHub secret PLATFORM_ADMIN_NEW_PASSWORD first"
+          if [ -z "$NEW_PASSWORD" ] || [ "${#NEW_PASSWORD}" -lt 8 ]; then
+            echo "Password must be at least 8 characters"
             exit 1
           fi
           if [[ "$DB_URL" != *"sslmode="* ]]; then
@@ -49,6 +55,5 @@ jobs:
           fi
           export DATABASE_URL="$DB_URL"
           npx prisma generate
-          npx tsx scripts/reset-platform-admin-password.ts "$PLATFORM_ADMIN_NEW_PASSWORD"
+          npx tsx scripts/reset-platform-admin-password.ts "$NEW_PASSWORD"
           echo "Password updated for askar@automationllc.org"
-          echo "Sign in on https://www.ampmflow.com then delete PLATFORM_ADMIN_NEW_PASSWORD from secrets."
