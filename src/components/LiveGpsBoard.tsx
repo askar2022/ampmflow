@@ -202,12 +202,11 @@ export function LiveGpsBoard({
   const [pending, start] = useTransition();
   const liveBuses =
     feed?.buses.filter((bus) => !bus.pending && bus.lat != null) || [];
-  const live = Boolean(feed?.live && liveBuses.length);
+  const live = Boolean(aimSchool && feed?.live && liveBuses.length);
   const demoBuses = demoBusesForSchool(schoolName);
-  // Live feed when connected; otherwise school-specific demo.
-  const buses: Array<BoardBus | LiveBusPoint> = feed?.buses?.length
-    ? feed.buses
-    : demoBuses;
+  // Nia GPS is demo only. Aim can use the live OneStep feed.
+  const buses: Array<BoardBus | LiveBusPoint> =
+    live && feed?.buses?.length ? feed.buses : demoBuses;
 
   const arrivalByBus = useMemo(() => {
     const map = new Map<string, ArrivalRow>();
@@ -295,7 +294,7 @@ export function LiveGpsBoard({
             {aimSchool
               ? `${schoolName} · Minnehaha’s 3 Aim buses`
               : niaSchool
-                ? `${schoolName} · Bus 1 and Bus 2`
+                ? `${schoolName} · Demo only · Bus 1 and Bus 2 · not live`
                 : sankofaSchool
                   ? `${schoolName} · Bus 1, Bus 2, and Bus 3`
                   : `${schoolName} · this school’s routes only`}
@@ -316,7 +315,7 @@ export function LiveGpsBoard({
                 ? "Connected · waiting for bus positions"
                 : "Preview · waiting for bus company API"
               : niaSchool
-                ? "Demo · Bus 1 & Bus 2"
+                ? "DEMO ONLY · not live"
                 : sankofaSchool
                   ? "Demo · Bus 1, 2 & 3"
                   : "Not connected for this school yet"}
@@ -328,7 +327,7 @@ export function LiveGpsBoard({
         {aimSchool
           ? "Minnehaha operates three Aim buses. Bus 4 and Bus 5 have GPS units now. The 3rd bus slot stays until they send that unit number. Arrival times are saved automatically when a bus reaches school so you can look them up later."
           : niaSchool
-            ? "Demo map for NIA: Bus 1 and Bus 2 only. Vans stay on Front Desk. When the bus company connects real GPS units, this page will show live positions for this school only — not Aim."
+            ? "Demo only — GPS is not live for Nia-Nur. Bus 1 and Bus 2 on this map are sample positions. Vans stay on Front Desk. Live tracking will start only after this school’s bus company connects GPS units."
             : sankofaSchool
               ? "Demo map for Sankofa Prep: Bus 1, Bus 2, and Bus 3. When the bus company connects real GPS units, this page will show live positions for Sankofa only."
               : "Live GPS is separate for each school. When this school’s bus company shares GPS units, arrivals will save on this page only."}
@@ -349,7 +348,7 @@ export function LiveGpsBoard({
           <h2 className="text-sm font-semibold text-navy">Live bus locations</h2>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-            {live ? "LIVE" : "LIVE layout"}
+            {live ? "LIVE" : niaSchool ? "DEMO" : "LIVE layout"}
           </span>
         </div>
 

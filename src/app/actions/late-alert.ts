@@ -27,7 +27,7 @@ import {
 import type { Trip } from "@/lib/types";
 
 const SMS_PAUSED_MESSAGE =
-  "Late Bus SMS is paused. Preview only — no texts send until the bus company agrees to pay for SMS.";
+  "Sending is turned off. Parents were not texted."
 
 function parseDelay(value: number): LateDelayMinutes | null {
   return (

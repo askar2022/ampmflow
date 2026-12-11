@@ -58,7 +58,15 @@ export default async function CompanyLiveGpsPage({
     fleet?.locked
       ? Promise.resolve(fleet.buses.map((number) => ({ number })))
       : Promise.resolve([] as Array<{ number: string }>),
-    fetchOneStepLiveBuses(selected.name).catch(() => ({
+    /nia|nur/i.test(selected.name)
+      ? Promise.resolve({
+          configured: false,
+          live: false,
+          school: null,
+          buses: [] as Awaited<ReturnType<typeof fetchOneStepLiveBuses>>["buses"],
+          fetchedAt: new Date().toISOString(),
+        })
+      : fetchOneStepLiveBuses(selected.name).catch(() => ({
       configured: false,
       live: false,
       school: null,

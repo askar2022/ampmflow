@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   lateAlertPreview,
   saveCompanyLateAlertStaff,
+  sendLateBusAlert,
 } from "@/app/actions/late-alert";
 import type { CompanySchool } from "@/lib/company-access";
 import {
@@ -60,6 +61,9 @@ export function LateAlertBoard({
   const [staffVersion, setStaffVersion] = useState(0);
   const [previewPending, startPreview] = useTransition();
   const [staffPending, startStaff] = useTransition();
+  const [sendPending, startSend] = useTransition();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const trips: Trip[] = useMemo(
     () => (trip === "BOTH" ? ["AM", "PM"] : [trip]),
@@ -147,15 +151,14 @@ export function LateAlertBoard({
           </div>
         </div>
         <p className="mt-2 max-w-2xl text-muted">
-          Preview late-bus texts here. Sending to parents is turned off until
-          the bus company agrees to pay for SMS (8¢ each).
+          Preview the late-bus text, then confirm if you want to send it.
+          Parent texts stay turned off until AMPM Flow turns sending on.
         </p>
         <div
           className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950"
           role="status"
         >
-          SMS send is disabled. Choosing a bus only updates the preview — it
-          never texts parents.
+          Sending is disabled. Confirming still does not text parents.
         </div>
         <label className="mt-4 block max-w-md text-sm font-semibold text-navy">
           School
@@ -324,21 +327,92 @@ export function LateAlertBoard({
         ) : null}
 
         {error ? <p className="mt-4 text-sm text-red">{error}</p> : null}
+        {notice ? (
+          <p className="mt-4 text-sm font-semibold text-navy">{notice}</p>
+        ) : null}
 
         <button
           type="button"
-          disabled
-          aria-disabled="true"
-          title="SMS sending is paused"
-          className="mt-6 cursor-not-allowed rounded-full bg-navy/40 px-6 py-3 text-sm font-semibold text-white"
+          disabled={!preview || sendPending}
+          onClick={() => {
+            setError("");
+            setNotice("");
+            setConfirmOpen(true);
+          }}
+          className="mt-6 rounded-full bg-navy px-6 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-navy/40"
         >
-          Send SMS Alert (disabled)
+          Send SMS Alert
         </button>
         <p className="mt-2 text-sm text-muted">
-          Tell us when the bus company agrees to pay for SMS and we will turn
-          sending back on.
+          You will be asked “Are you sure you want to send?” Sending is still
+          turned off, so parents will not receive a text.
         </p>
       </section>
+
+      {confirmOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="late-alert-confirm-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-line bg-card p-5 shadow-xl">
+            <h2
+              id="late-alert-confirm-title"
+              className="font-serif text-2xl text-navy"
+            >
+              Are you sure you want to send?
+            </h2>
+            <p className="mt-2 text-sm text-muted">
+              This would text{" "}
+              <span className="font-semibold text-navy">
+                {preview?.familyCount ?? 0} famil
+                {(preview?.familyCount ?? 0) === 1 ? "y" : "ies"}
+              </span>
+              {preview?.staffCount
+                ? ` and ${preview.staffCount} school staff`
+                : ""}{" "}
+              that {preview?.rideLabel || "this bus"} is {minutes} minutes late.
+            </p>
+            <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
+              Sending is disabled. Confirming will not text parents.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                className="rounded-full border border-line px-4 py-2 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={sendPending}
+                onClick={() => {
+                  startSend(async () => {
+                    const result = await sendLateBusAlert({
+                      schoolId: selectedSchool,
+                      rideKey,
+                      minutes,
+                      trips,
+                    });
+                    setConfirmOpen(false);
+                    setNotice(
+                      result.ok
+                        ? "Alert sent."
+                        : result.error ||
+                            "Sending is turned off. Parents were not texted.",
+                    );
+                  });
+                }}
+                className="rounded-full bg-navy px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {sendPending ? "Checking…" : "Yes, send"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

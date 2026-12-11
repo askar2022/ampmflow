@@ -48,14 +48,22 @@ export default async function LiveGpsPage() {
   }).catch(() => []);
   arrivalDays = await loadGpsArrivalDays(session.schoolId).catch(() => []);
 
-  const feed = await fetchOneStepLiveBuses(school?.name).catch(() => ({
-    configured: false,
-    live: false,
-    school: null,
-    buses: [] as Awaited<ReturnType<typeof fetchOneStepLiveBuses>>["buses"],
-    fetchedAt: new Date().toISOString(),
-    error: "Live GPS unavailable right now.",
-  }));
+  const feed = /nia|nur/i.test(school?.name || "")
+    ? {
+        configured: false,
+        live: false,
+        school: null,
+        buses: [] as Awaited<ReturnType<typeof fetchOneStepLiveBuses>>["buses"],
+        fetchedAt: new Date().toISOString(),
+      }
+    : await fetchOneStepLiveBuses(school?.name).catch(() => ({
+        configured: false,
+        live: false,
+        school: null,
+        buses: [] as Awaited<ReturnType<typeof fetchOneStepLiveBuses>>["buses"],
+        fetchedAt: new Date().toISOString(),
+        error: "Live GPS unavailable right now.",
+      }));
 
   const aimSchool = Boolean(school?.name && /aim/i.test(school.name));
   if (feed.live && aimSchool) {

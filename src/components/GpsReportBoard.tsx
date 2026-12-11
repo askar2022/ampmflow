@@ -61,6 +61,7 @@ export function GpsReportBoard({
   }
 
   useEffect(() => {
+    if (/nia|nur/i.test(schoolName)) return;
     loadDay(dayKey || initialDayKey);
     // Aim live GPS benefits from polling; other schools use sample slots only.
     if (!/aim/i.test(schoolName)) return;
@@ -84,7 +85,7 @@ export function GpsReportBoard({
             {/aim/i.test(schoolName)
               ? `${schoolName} · Minnehaha’s 3 Aim buses only (Bus 4, Bus 5, 3rd bus)`
               : /nia|nur/i.test(schoolName)
-                ? `${schoolName} · Bus 1 and Bus 2 (sample until live GPS)`
+                ? `${schoolName} · Demo only · Bus 1 and Bus 2 · not live`
                 : /sankofa/i.test(schoolName)
                   ? `${schoolName} · Bus 1, Bus 2, and Bus 3 (sample until live GPS)`
                   : `${schoolName} · GPS history for this school only`}
@@ -120,7 +121,9 @@ export function GpsReportBoard({
       <p className="rounded-2xl border border-line bg-paper px-4 py-3 text-sm text-muted">
         {/aim/i.test(schoolName)
           ? "Each bus is timed on its own. A bus parked at headquarters does not count as a pickup. When a bus reaches school (like Bus 5 drop-off), Arrived school fills in. First pickup and last stop only after the bus really moves on the route."
-          : "Each bus is timed for this school only. Sample rows stay empty until this school’s bus company connects live GPS — Aim / Minnehaha buses never appear here."}
+          : /nia|nur/i.test(schoolName)
+            ? "Demo only — GPS is not live for Nia-Nur. These Bus 1 and Bus 2 rows are a sample. Times stay empty until this school’s bus company connects GPS."
+            : "Each bus is timed for this school only. Sample rows stay empty until this school’s bus company connects live GPS — Aim / Minnehaha buses never appear here."}
         {pending ? " Updating…" : ""}
       </p>
 
