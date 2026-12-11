@@ -141,7 +141,7 @@ export function RequestRecordTable({
   empty?: string;
 }) {
   const colCount =
-    5 + (showTeacher ? 1 : 0) + (showParent ? 1 : 0) + (showDate ? 1 : 0);
+    4 + (showTeacher ? 1 : 0) + (showParent ? 1 : 0) + (showDate ? 1 : 0);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-card">
@@ -156,7 +156,6 @@ export function RequestRecordTable({
               {showDate ? <th>Date</th> : null}
               <th>Request</th>
               <th className="px-4">Company update</th>
-              <th className="px-4">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -177,21 +176,21 @@ export function RequestRecordTable({
                       {row.requestDate || "—"}
                     </td>
                   ) : null}
-                  <td className="max-w-[280px] font-extrabold text-navy">
-                    {requestLabel(row)}
-                  </td>
-                  <td className="px-4 py-3 font-extrabold text-navy">
-                    {row.company}
-                  </td>
-                  <td className="px-4 py-3">
+                  <td className="max-w-[320px] px-0 py-3 align-top">
+                    <div className="font-extrabold text-navy">
+                      {requestLabel(row)}
+                    </div>
                     {row.view ? (
-                      <ViewRequestButton
-                        studentName={row.name}
-                        view={row.view}
-                      />
-                    ) : (
-                      "—"
-                    )}
+                      <div className="mt-2">
+                        <ViewRequestButton
+                          studentName={row.name}
+                          view={row.view}
+                        />
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="px-4 py-3 align-top font-extrabold text-navy">
+                    {row.company}
                   </td>
                 </tr>
               ))
