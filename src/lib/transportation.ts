@@ -1,7 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { dateInRange, schoolLocalTime, todayKey } from "./dates";
-import { withRetry } from "./retry";
 import { displayTeacherName, formatAddress, locationFor } from "./format";
 import type {
   Destination,
@@ -350,7 +349,6 @@ type DeskSqlRow = {
   daycareCity: string | null;
   daycareState: string | null;
   daycareZip: string | null;
-  rosterTotal?: number | bigint | null;
 };
 
 type DeskPlanSqlRow = {
@@ -448,74 +446,73 @@ function deskPlan(
   return plan;
 }
 
-/** Slim school roster — three flat SQL queries instead of a nested Prisma include. */
+/** Slim school roster — page student IDs first, then details for that page only. */
 export async function loadDeskStudents(
   schoolId: string,
   day = todayKey(),
   options: RosterOptions = {},
 ) {
   const whereSql = rosterWhereSql(schoolId, options);
-  const rows = await withRetry(() => prisma.$queryRaw<DeskSqlRow[]>`
-    SELECT
-      s.id,
-      s."studentId",
-      s."firstName",
-      s."lastName",
-      s.grade,
-      s."parentName",
-      s."parentPhone",
-      s."parentPhone2",
-      s."parentEmail",
-      s."emergencyName",
-      s."emergencyPhone",
-      s.notes,
-      s."enrollmentSource",
-      s."classroomId",
-      s."vehicleId",
-      c.name AS "classroomName",
-      t.name AS "teacherName",
-      t.email AS "teacherEmail",
-      a.line1,
-      a.city,
-      a.state,
-      a.zip,
-      d.name AS "daycareName",
-      d.phone AS "daycarePhone",
-      da.line1 AS "daycareLine1",
-      da.city AS "daycareCity",
-      da.state AS "daycareState",
-      da.zip AS "daycareZip",
-      COUNT(*) OVER()::int AS "rosterTotal"
+  const pageRows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT s.id
     FROM "Student" s
-    LEFT JOIN "Classroom" c ON c.id = s."classroomId"
-    LEFT JOIN LATERAL (
-      SELECT name, email
-      FROM "Teacher"
-      WHERE "classroomId" = s."classroomId"
-      ORDER BY name
-      LIMIT 1
-    ) t ON true
-    LEFT JOIN "Address" a ON a.id = s."homeAddressId"
-    LEFT JOIN "Daycare" d ON d.id = s."daycareId"
-    LEFT JOIN "Address" da ON da.id = d."addressId"
     WHERE ${whereSql}
     ORDER BY s."lastName", s."firstName"
     ${sqlLimit(options)}
-  `);
-
-  const studentVanId = Object.fromEntries(
-    rows
-      .filter((row) => row.vehicleId)
-      .map((row) => [row.id, row.vehicleId as string]),
-  );
-  const total = Number(rows[0]?.rosterTotal ?? rows.length);
-  if (!rows.length) {
+  `;
+  const pageIds = pageRows.map((row) => row.id);
+  const studentVanId: Record<string, string> = {};
+  if (!pageIds.length) {
     return { students: [] as EffectiveStudent[], studentVanId, total: 0 };
   }
 
-  const ids = Prisma.join(rows.map((row) => row.id));
-  const [assignments, temps] = await Promise.all([
-    withRetry(() => prisma.$queryRaw<DeskPlanSqlRow[]>`
+  const ids = Prisma.join(pageIds);
+  const [detailRows, assignments, temps] = await Promise.all([
+    prisma.$queryRaw<DeskSqlRow[]>`
+      SELECT
+        s.id,
+        s."studentId",
+        s."firstName",
+        s."lastName",
+        s.grade,
+        s."parentName",
+        s."parentPhone",
+        s."parentPhone2",
+        s."parentEmail",
+        s."emergencyName",
+        s."emergencyPhone",
+        s.notes,
+        s."enrollmentSource",
+        s."classroomId",
+        s."vehicleId",
+        c.name AS "classroomName",
+        t.name AS "teacherName",
+        t.email AS "teacherEmail",
+        a.line1,
+        a.city,
+        a.state,
+        a.zip,
+        d.name AS "daycareName",
+        d.phone AS "daycarePhone",
+        da.line1 AS "daycareLine1",
+        da.city AS "daycareCity",
+        da.state AS "daycareState",
+        da.zip AS "daycareZip"
+      FROM "Student" s
+      LEFT JOIN "Classroom" c ON c.id = s."classroomId"
+      LEFT JOIN LATERAL (
+        SELECT name, email
+        FROM "Teacher"
+        WHERE "classroomId" = s."classroomId"
+        ORDER BY name
+        LIMIT 1
+      ) t ON true
+      LEFT JOIN "Address" a ON a.id = s."homeAddressId"
+      LEFT JOIN "Daycare" d ON d.id = s."daycareId"
+      LEFT JOIN "Address" da ON da.id = d."addressId"
+      WHERE s.id IN (${ids})
+    `,
+    prisma.$queryRaw<DeskPlanSqlRow[]>`
       SELECT
         ta."studentId",
         ta.trip,
@@ -532,8 +529,8 @@ export async function loadDeskStudents(
       LEFT JOIN "Daycare" d ON d.id = ta."daycareId"
       LEFT JOIN "Address" ca ON ca.id = ta."customAddressId"
       WHERE ta."studentId" IN (${ids})
-    `),
-    withRetry(() => prisma.$queryRaw<DeskPlanSqlRow[]>`
+    `,
+    prisma.$queryRaw<DeskPlanSqlRow[]>`
       SELECT
         tc."studentId",
         tc.trip,
@@ -554,8 +551,18 @@ export async function loadDeskStudents(
         AND tc.status = 'APPROVED'
         AND tc."endDate" >= ${day}
         AND tc."studentId" IN (${ids})
-    `),
+    `,
   ]);
+
+  const byId = new Map(detailRows.map((row) => [row.id, row]));
+  const rows = pageIds
+    .map((id) => byId.get(id))
+    .filter((row): row is DeskSqlRow => Boolean(row));
+
+  for (const row of rows) {
+    if (row.vehicleId) studentVanId[row.id] = row.vehicleId;
+  }
+  const total = rows.length;
 
   const assignmentByKey = new Map<string, DeskPlanSqlRow>();
   for (const row of assignments) {

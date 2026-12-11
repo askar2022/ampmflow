@@ -529,8 +529,7 @@ export function ReceptionDesk({
         </div>
         {rosterCapped ? (
           <p className="mt-3 text-sm text-muted">
-            Showing {students.length} of {rosterTotal} students. Type a name to
-            search the full roster.
+            Type a name to search every student.
           </p>
         ) : null}
       </section>
@@ -629,7 +628,9 @@ export function ReceptionDesk({
               {!students.length ? (
                 <tr>
                   <td colSpan={11} className="px-4 py-3 text-muted">
-                    No students on the roster yet. Load them on Roster.
+                    {serverQuery
+                      ? "No student matches that name."
+                      : "Type a student name to look them up."}
                   </td>
                 </tr>
               ) : !matches.length ? (
