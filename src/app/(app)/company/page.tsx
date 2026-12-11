@@ -71,43 +71,62 @@ function requestFromChange(row: {
   details: string;
   payload: string | null;
   student: EffectiveStudent;
-}) {
+}): { title: string; summary: string } {
   const blob = `${row.title} ${row.details} ${row.payload || ""}`;
   try {
     const payload = row.payload ? JSON.parse(row.payload) : null;
     if (payload?.destination === "DAYCARE" || payload?.daycareName) {
       const days = normalizeWeekdays(payload?.daycareDays);
       if (days.length) {
-        return (
-          payload?.daycareSchedule ||
-          daycareScheduleSummary({
-            daycareDays: days,
-            daycareName:
-              payload?.daycareName || row.student.daycareName || "Daycare",
-            currentRide: payload?.currentRide || "current bus/van",
-          })
-        );
+        return {
+          title: "Daycare drop-off change",
+          summary:
+            payload?.daycareSchedule ||
+            daycareScheduleSummary({
+              daycareDays: days,
+              daycareName:
+                payload?.daycareName || row.student.daycareName || "Daycare",
+              currentRide: payload?.currentRide || "current bus/van",
+            }),
+        };
       }
-      if (payload?.daycareName) return `Daycare · ${payload.daycareName}`;
+      return {
+        title: "Daycare drop-off change",
+        summary: payload?.daycareName
+          ? `Daycare · ${payload.daycareName}`
+          : "Daycare",
+      };
     }
-    if (payload?.customAddress) return `New address · ${payload.customAddress}`;
+    if (payload?.customAddress) {
+      return {
+        title: "New address",
+        summary: `New address · ${payload.customAddress}`,
+      };
+    }
   } catch {
     // ignore
   }
   if (/daycare/i.test(blob)) {
-    return row.student.daycareName
-      ? `Daycare · ${row.student.daycareName}`
-      : "Daycare";
+    return {
+      title: "Daycare drop-off change",
+      summary: row.student.daycareName
+        ? `Daycare · ${row.student.daycareName}`
+        : "Daycare",
+    };
   }
   if (/address|CUSTOM/i.test(blob)) {
-    return requestFor(row.student);
+    return { title: "New address", summary: requestFor(row.student) };
   }
   if (/request for route|new route|new student/i.test(blob)) {
-    return row.student.homeAddress && row.student.homeAddress !== "—"
-      ? `New student · ${row.student.homeAddress}`
-      : "New student";
+    return {
+      title: "New student transportation",
+      summary:
+        row.student.homeAddress && row.student.homeAddress !== "—"
+          ? row.student.homeAddress
+          : "New student",
+    };
   }
-  return requestFor(row.student);
+  return { title: "Transportation request", summary: requestFor(row.student) };
 }
 
 function sittingWhere(student: EffectiveStudent) {
@@ -211,7 +230,7 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
 
   const rows: CompanyRequest[] = openRows.map((row) => {
     const { student, requestedAt, status, busNumber } = row;
-    const request = requestFromChange(row);
+    const requestInfo = requestFromChange(row);
     const stillOpen =
       status === "PENDING" || status === "NEEDS_CLARIFICATION";
     const trips: Trip[] = stillOpen
@@ -250,7 +269,8 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
         student.parentName && student.parentName !== "—"
           ? student.parentName
           : "—",
-      request,
+      requestTitle: requestInfo.title,
+      request: requestInfo.summary,
       daycareSchedule: daycareSchedule || undefined,
       daycareDays: daycareDays.length ? daycareDays : undefined,
       sitting: sittingWhere(student),

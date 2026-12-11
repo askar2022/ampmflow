@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChangeRideAssign } from "@/app/(app)/changes/ChangeRideAssign";
 import type { CompanySchool } from "@/lib/company-access";
+import { daycareScheduleLines } from "@/lib/daycare-days";
 import type { Trip } from "@/lib/types";
 
 export type CompanyRequest = {
@@ -12,6 +13,8 @@ export type CompanyRequest = {
   grade: string;
   teacher: string;
   parent: string;
+  /** Short title for the Request column. */
+  requestTitle?: string;
   request: string;
   /** Daycare weekday schedule from the school request, when present. */
   daycareSchedule?: string;
@@ -35,7 +38,43 @@ export type CompanyRequest = {
   };
 };
 
-function ReadEmailButton({
+function requestTitleFor(row: CompanyRequest) {
+  if (row.requestTitle) return row.requestTitle;
+  const text = row.request || "";
+  if (/daycare/i.test(text) || row.daycareDays?.length || row.daycareSchedule) {
+    return "Daycare drop-off change";
+  }
+  if (/new student|new route|request for route/i.test(text)) {
+    return "New student transportation";
+  }
+  if (/address|new address/i.test(text)) {
+    return "New address";
+  }
+  return text.split("·")[0]?.trim() || "Transportation request";
+}
+
+function requestDetailLines(row: CompanyRequest) {
+  const lines: string[] = [];
+  if (row.daycareDays?.length) {
+    lines.push(
+      ...daycareScheduleLines({
+        daycareDays: row.daycareDays,
+        currentRide: "same bus or van",
+      }),
+    );
+  } else if (row.daycareSchedule) {
+    lines.push(row.daycareSchedule);
+  } else if (row.request && row.request !== requestTitleFor(row)) {
+    const rest = row.request.replace(requestTitleFor(row), "").replace(/^[\s·\-]+/, "");
+    if (rest) lines.push(rest);
+  }
+  if (row.sitting && !lines.some((line) => line.includes(row.sitting || ""))) {
+    lines.push(row.sitting);
+  }
+  return lines.slice(0, 3);
+}
+
+function ViewRequestButton({
   studentName,
   email,
 }: {
@@ -48,9 +87,9 @@ function ReadEmailButton({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="rounded-full border border-navy/25 bg-white px-4 py-2 text-sm font-semibold text-navy"
+        className="min-h-[40px] rounded-full border border-navy/25 bg-white px-4 py-2 text-sm font-semibold text-navy"
       >
-        Read email
+        View request
       </button>
       {open ? (
         <div
@@ -68,7 +107,7 @@ function ReadEmailButton({
               id={`email-${studentName}`}
               className="font-serif text-3xl text-navy"
             >
-              Email from the school
+              Request from the school
             </h3>
             <p className="mt-2 text-sm font-semibold text-navy">{email.subject}</p>
             <div className="mt-4 max-h-[50vh] overflow-auto rounded-xl border border-line bg-paper px-3 py-3 text-sm font-normal leading-6 text-muted">
@@ -88,7 +127,8 @@ function ReadEmailButton({
               ))}
             </div>
             <p className="mt-3 text-sm text-muted">
-              Use this if the phone that got the email is not available.
+              Parent and teacher details stay with the school email. Use Assign
+              to set the bus or van.
             </p>
             <button
               type="button"
@@ -145,8 +185,8 @@ export function CompanyBoard({
           <p className="mt-1 text-lg font-semibold text-navy">Open requests</p>
         </div>
         <p className="mt-2 max-w-2xl text-muted">
-          Every school request stays here permanently. Newest on top. Yellow
-          still needs a bus
+          What the school asked for — student, request, when it came in, and
+          status. Newest on top. Yellow still needs a bus
           {desk.aimSchool ? " (Bus 4, Bus 5, or the 3rd bus)" : ""}
           ; green already has your update.
         </p>
@@ -174,74 +214,95 @@ export function CompanyBoard({
       {desk.rows.length ? (
         <div className="overflow-hidden rounded-2xl border border-line bg-card">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-paper text-base font-bold text-navy">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead className="bg-paper text-sm font-bold uppercase tracking-wide text-navy">
                 <tr>
                   <th className="px-4 py-3">Student</th>
-                  <th>Grade</th>
-                  <th>Teacher</th>
-                  <th>Parent</th>
-                  <th>Request date</th>
-                  <th>Request</th>
-                  <th>Where student sits</th>
-                  <th className="px-4"></th>
+                  <th className="px-4 py-3">Request</th>
+                  <th className="px-4 py-3">Submitted</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {desk.rows.map((row) => (
-                  <tr
-                    key={row.id || `${row.studentId}-${row.requestDate}`}
-                    className={`border-t border-line ${
-                      row.changed ? "row-green" : "row-yellow"
-                    }`}
-                  >
-                    <td className="px-4 py-3 font-normal">{row.name}</td>
-                    <td className="font-normal">{row.grade}</td>
-                    <td className="font-normal">{row.teacher || "—"}</td>
-                    <td className="font-normal">{row.parent}</td>
-                    <td className="whitespace-nowrap font-semibold text-navy">
-                      {row.requestDate || "—"}
-                    </td>
-                    <td className="max-w-[180px] font-extrabold text-navy">
-                      {row.request}
-                    </td>
-                    <td className="max-w-[240px] font-semibold text-navy">
-                      {row.sitting || "—"}
-                    </td>
-                    <td className="px-4 py-2">
-                      <div className="flex flex-wrap gap-2">
-                        <ReadEmailButton
-                          studentName={row.name}
-                          email={row.email}
-                        />
-                        <ChangeRideAssign
-                          requestId={row.id}
-                          studentId={row.studentId}
-                          studentName={row.name}
-                          grade={row.grade}
-                          request={row.request}
-                          daycareSchedule={row.daycareSchedule}
-                          daycareDays={row.daycareDays}
-                          sitting={row.sitting}
-                          effectiveDate={row.effectiveDate}
-                          buses={desk.buses}
-                          vans={desk.vans}
-                          hideVan={desk.hideVan ?? desk.aimSchool}
-                          companyAssigned={row.changed}
-                          defaultTrips={row.trips}
-                          parentEmail={row.notifyEmails?.parentEmail}
-                          parentPhone={row.notifyEmails?.parentPhone}
-                          teacherEmail={row.notifyEmails?.teacherEmail}
-                          busCompanyEmail={row.notifyEmails?.busCompanyEmail}
-                          coordinatorEmail={row.notifyEmails?.coordinatorEmail}
-                          frontDeskEmail={row.notifyEmails?.frontDeskEmail}
-                          parentPhone2={row.notifyEmails?.parentPhone2}
-                          nearbyEnabled
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {desk.rows.map((row) => {
+                  const title = requestTitleFor(row);
+                  const details = requestDetailLines(row);
+                  return (
+                    <tr
+                      key={row.id || `${row.studentId}-${row.requestDate}`}
+                      className={`border-t border-line ${
+                        row.changed ? "row-green" : "row-yellow"
+                      }`}
+                    >
+                      <td className="px-4 py-4 align-top">
+                        <div className="font-bold text-navy">{row.name}</div>
+                        <div className="mt-0.5 text-sm text-muted">
+                          Grade {row.grade || "—"}
+                        </div>
+                      </td>
+                      <td className="max-w-[340px] px-4 py-4 align-top">
+                        <div className="font-extrabold text-navy">{title}</div>
+                        {details.map((line) => (
+                          <div
+                            key={line}
+                            className="mt-1 text-sm font-semibold leading-snug text-navy/85"
+                          >
+                            {line}
+                          </div>
+                        ))}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-4 align-top font-semibold text-navy">
+                        {row.requestDate || "—"}
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <span
+                          className={`inline-flex min-h-[32px] items-center rounded-full px-3 text-sm font-bold ${
+                            row.changed
+                              ? "bg-green text-white"
+                              : "bg-yellow text-white"
+                          }`}
+                        >
+                          {row.changed ? "Changed" : "Needs update"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                          <ViewRequestButton
+                            studentName={row.name}
+                            email={row.email}
+                          />
+                          <ChangeRideAssign
+                            requestId={row.id}
+                            studentId={row.studentId}
+                            studentName={row.name}
+                            grade={row.grade}
+                            request={row.request}
+                            daycareSchedule={row.daycareSchedule}
+                            daycareDays={row.daycareDays}
+                            sitting={row.sitting}
+                            effectiveDate={row.effectiveDate}
+                            buses={desk.buses}
+                            vans={desk.vans}
+                            hideVan={desk.hideVan ?? desk.aimSchool}
+                            companyAssigned={row.changed}
+                            defaultTrips={row.trips}
+                            parentEmail={row.notifyEmails?.parentEmail}
+                            parentPhone={row.notifyEmails?.parentPhone}
+                            teacherEmail={row.notifyEmails?.teacherEmail}
+                            busCompanyEmail={row.notifyEmails?.busCompanyEmail}
+                            coordinatorEmail={
+                              row.notifyEmails?.coordinatorEmail
+                            }
+                            frontDeskEmail={row.notifyEmails?.frontDeskEmail}
+                            parentPhone2={row.notifyEmails?.parentPhone2}
+                            nearbyEnabled
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

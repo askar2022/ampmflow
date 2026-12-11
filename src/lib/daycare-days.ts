@@ -67,3 +67,28 @@ export function daycareScheduleSummary(args: {
   const ride = args.currentRide?.trim() || "current bus/van";
   return `${daycarePart} · Home on ${formatDaycareDaysLabel(homeDays)} stays on ${ride}`;
 }
+
+/** Short lines for company Open requests Request column. */
+export function daycareScheduleLines(args: {
+  daycareDays: WeekdayCode[];
+  daycareName?: string;
+  currentRide?: string;
+}) {
+  const daycareDays = normalizeWeekdays(args.daycareDays);
+  if (!daycareDays.length) return [] as string[];
+  const homeDays = homeDaysFromDaycare(daycareDays);
+  const ride = args.currentRide?.trim() || "same bus or van";
+  const lines = [
+    `${formatDaycareDaysLabel(daycareDays)}: daycare${
+      args.daycareName?.trim() ? ` · ${args.daycareName.trim()}` : ""
+    }`,
+  ];
+  if (homeDays.length) {
+    lines.push(
+      `${formatDaycareDaysLabel(homeDays)}: home, ${ride}`,
+    );
+  } else {
+    lines.push("Every school day: daycare");
+  }
+  return lines;
+}
