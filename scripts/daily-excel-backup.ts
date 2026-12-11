@@ -93,7 +93,10 @@ async function sendExcelEmail(args: {
     id?: string;
   };
   if (!response.ok) {
-    throw new Error(result.message || "Failed to send Excel backup email");
+    return {
+      sent: false as const,
+      reason: result.message || "Failed to send Excel backup email",
+    };
   }
   return { sent: true as const, id: result.id };
 }
@@ -291,26 +294,42 @@ async function main() {
 
   const to = recipientsFromEnv();
   if (files.length && to.length) {
-    const mail = await sendExcelEmail({
-      to,
-      subject: `AMPM Flow daily Excel backup · ${stamp}`,
-      text: [
-        "Daily AMPM Flow Excel backup.",
-        "Keep these files so you can verify roster, daycare, and open requests if the app is down.",
-        "Full database restore still uses the encrypted SQL dump on Backblaze.",
-        "",
-        ...summary,
-      ].join("\n"),
-      attachments: files.map((file) => ({
-        filename: file.filename,
-        content: file.content,
-      })),
-    });
-    console.log(
-      mail.sent
-        ? `Emailed ${files.length} Excel file(s) to ${to.join(", ")}`
-        : `Email skipped: ${mail.reason}`,
-    );
+    try {
+      const mail = await sendExcelEmail({
+        to,
+        subject: `AMPM Flow daily Excel backup · ${stamp}`,
+        text: [
+          "Daily AMPM Flow Excel backup.",
+          "Keep these files so you can verify roster, daycare, and open requests if the app is down.",
+          "Full database restore still uses the encrypted SQL dump on Backblaze.",
+          "",
+          ...summary,
+        ].join("\n"),
+        attachments: files.map((file) => ({
+          filename: file.filename,
+          content: file.content,
+        })),
+      });
+      if (mail.sent) {
+        console.log(
+          `Emailed ${files.length} Excel file(s) to ${to.join(", ")}`,
+        );
+      } else {
+        // Do not fail the job — Backblaze still needs the Excel + SQL upload.
+        console.warn(
+          `Excel email failed (Backblaze upload will still run): ${mail.reason}`,
+        );
+        console.warn(
+          "Fix: add GitHub secret RESEND_FROM with an address on a domain verified in Resend for this API key.",
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `Excel email failed (Backblaze upload will still run): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   } else if (!to.length) {
     console.log(
       "DAILY_EXCEL_BACKUP_EMAIL not set — Excel files written, email skipped.",
