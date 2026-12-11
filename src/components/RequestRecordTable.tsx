@@ -1,3 +1,8 @@
+"use client";
+
+import { useState } from "react";
+import type { SchoolOpenRequestView } from "@/lib/school-open-requests";
+
 export type RequestRecordRow = {
   id: string;
   name: string;
@@ -10,6 +15,7 @@ export type RequestRecordRow = {
   request: string;
   company: string;
   waiting: boolean;
+  view?: SchoolOpenRequestView;
 };
 
 function requestLabel(row: RequestRecordRow) {
@@ -17,6 +23,108 @@ function requestLabel(row: RequestRecordRow) {
   const detail = (row.detail || "").trim();
   if (kind && detail && detail !== kind) return `${kind} · ${detail}`;
   return kind || detail || "—";
+}
+
+function ViewRequestButton({
+  studentName,
+  view,
+}: {
+  studentName: string;
+  view: SchoolOpenRequestView;
+}) {
+  const [open, setOpen] = useState(false);
+  const lines: Array<{ label: string; value: string }> = [];
+  if (view.daycareName) {
+    lines.push({ label: "Daycare name", value: view.daycareName });
+  }
+  if (view.daycareAddress) {
+    lines.push({ label: "Daycare address", value: view.daycareAddress });
+  }
+  if (view.daycarePhone) {
+    lines.push({ label: "Daycare phone", value: view.daycarePhone });
+  }
+  if (view.scheduleLines?.length) {
+    lines.push({
+      label: "Days requested",
+      value: view.scheduleLines.join("\n"),
+    });
+  } else if (view.daycareSchedule) {
+    lines.push({ label: "Days requested", value: view.daycareSchedule });
+  }
+  if (view.customAddress) {
+    lines.push({ label: "New address", value: view.customAddress });
+  }
+  if (view.trips) {
+    lines.push({ label: "Trip", value: view.trips });
+  }
+  if (view.when) {
+    lines.push({ label: "When", value: view.when });
+  }
+  if (view.note) {
+    lines.push({ label: "Note", value: view.note });
+  }
+  if (!lines.length && view.details) {
+    lines.push({ label: "Details", value: view.details });
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="min-h-[40px] rounded-full border border-navy/25 bg-white px-4 py-2 text-sm font-semibold text-navy"
+      >
+        View request
+      </button>
+      {open ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`school-request-${studentName}`}
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-card p-6 shadow-lg"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3
+              id={`school-request-${studentName}`}
+              className="font-serif text-3xl text-navy"
+            >
+              {view.title || "Request details"}
+            </h3>
+            <p className="mt-2 text-sm font-semibold text-navy">{studentName}</p>
+            <div className="mt-4 max-h-[55vh] space-y-3 overflow-auto rounded-xl border border-line bg-paper px-4 py-3">
+              {lines.length ? (
+                lines.map((line) => (
+                  <div key={line.label}>
+                    <div className="text-xs font-bold uppercase tracking-wide text-muted">
+                      {line.label}
+                    </div>
+                    <div className="mt-1 whitespace-pre-line text-sm font-extrabold leading-snug text-navy">
+                      {line.value}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-muted">
+                  No extra daycare details were saved on this request.
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="mt-4 min-h-[44px] rounded-full bg-navy px-5 text-sm font-semibold text-white"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 export function RequestRecordTable({
@@ -33,7 +141,7 @@ export function RequestRecordTable({
   empty?: string;
 }) {
   const colCount =
-    4 + (showTeacher ? 1 : 0) + (showParent ? 1 : 0) + (showDate ? 1 : 0);
+    5 + (showTeacher ? 1 : 0) + (showParent ? 1 : 0) + (showDate ? 1 : 0);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-card">
@@ -48,6 +156,7 @@ export function RequestRecordTable({
               {showDate ? <th>Date</th> : null}
               <th>Request</th>
               <th className="px-4">Company update</th>
+              <th className="px-4">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -68,11 +177,21 @@ export function RequestRecordTable({
                       {row.requestDate || "—"}
                     </td>
                   ) : null}
-                  <td className="max-w-[320px] font-extrabold text-navy">
+                  <td className="max-w-[280px] font-extrabold text-navy">
                     {requestLabel(row)}
                   </td>
                   <td className="px-4 py-3 font-extrabold text-navy">
                     {row.company}
+                  </td>
+                  <td className="px-4 py-3">
+                    {row.view ? (
+                      <ViewRequestButton
+                        studentName={row.name}
+                        view={row.view}
+                      />
+                    ) : (
+                      "—"
+                    )}
                   </td>
                 </tr>
               ))

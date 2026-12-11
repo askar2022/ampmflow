@@ -456,10 +456,17 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
           trips: input.trips,
           waiting,
           daycareName: input.daycareName || student.daycareName || "",
+          daycareAddress:
+            input.daycareAddress?.trim() ||
+            student.daycareAddress ||
+            "",
+          daycarePhone:
+            input.daycarePhone?.trim() || student.daycarePhone || "",
           customAddress: input.customAddress || "",
           daycareDays,
           currentRide,
           daycareSchedule,
+          note: combinedNote || note || "",
           emails: requestNotifyEmailsPayload({
             parentEmail,
             parentPhone,

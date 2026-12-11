@@ -21,6 +21,7 @@ export default async function ChangesPage() {
     request: row.kind,
     company: row.company,
     waiting: row.waiting,
+    view: row.view,
   }));
 
   return (
@@ -31,7 +32,8 @@ export default async function ChangesPage() {
           <p className="mt-2 max-w-2xl text-muted">
             Every request sent to the bus company stays here permanently —
             daycare, new address, and new route. Newest on top. Yellow still
-            needs a company update; green already has one.
+            needs a company update; green already has one. Tap View request to
+            check the daycare name, address, and days you sent.
           </p>
         </div>
         {rows.length ? (

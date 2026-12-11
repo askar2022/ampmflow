@@ -1,5 +1,11 @@
 import { formatDateTime } from "./dates";
 import {
+  daycareScheduleLines,
+  daycareScheduleSummary,
+  normalizeWeekdays,
+  type WeekdayCode,
+} from "./daycare-days";
+import {
   companyAssignmentLabel,
   formatAddress,
   isWaitingRide,
@@ -14,6 +20,22 @@ export type SchoolOpenRequestKind =
   | "New daycare change"
   | "Bus change";
 
+/** Full request details for the school View popup. */
+export type SchoolOpenRequestView = {
+  title: string;
+  daycareName?: string;
+  daycareAddress?: string;
+  daycarePhone?: string;
+  daycareDays?: WeekdayCode[];
+  daycareSchedule?: string;
+  scheduleLines?: string[];
+  customAddress?: string;
+  trips?: string;
+  when?: string;
+  note?: string;
+  details?: string;
+};
+
 export type SchoolOpenRequestRow = {
   id: string;
   name: string;
@@ -25,7 +47,81 @@ export type SchoolOpenRequestRow = {
   requestDate: string;
   company: string;
   waiting: boolean;
+  view: SchoolOpenRequestView;
 };
+
+function viewFromChangeRequest(
+  row: {
+    title: string;
+    details: string;
+    payload?: string | null;
+  },
+  kind: SchoolOpenRequestKind,
+  student: EffectiveStudent | null,
+): SchoolOpenRequestView {
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = row.payload ? JSON.parse(row.payload) : {};
+  } catch {
+    payload = {};
+  }
+  const daycareDays = normalizeWeekdays(payload.daycareDays);
+  const daycareName =
+    String(payload.daycareName || "").trim() ||
+    student?.daycareName ||
+    "";
+  const daycareAddress =
+    String(payload.daycareAddress || "").trim() ||
+    student?.daycareAddress ||
+    "";
+  const daycarePhone =
+    String(payload.daycarePhone || "").trim() ||
+    student?.daycarePhone ||
+    "";
+  const currentRide =
+    String(payload.currentRide || "").trim() || "current bus/van";
+  const daycareSchedule =
+    String(payload.daycareSchedule || "").trim() ||
+    (daycareDays.length
+      ? daycareScheduleSummary({
+          daycareDays,
+          daycareName: daycareName || "Daycare",
+          currentRide,
+        })
+      : "");
+  const scheduleLines = daycareDays.length
+    ? daycareScheduleLines({
+        daycareDays,
+        daycareName: daycareName || undefined,
+        currentRide,
+      })
+    : daycareSchedule
+      ? [daycareSchedule]
+      : [];
+  const customAddress =
+    String(payload.customAddress || "").trim() ||
+    (kind === "New address change" ? detailFromChangeRequest(row) : "");
+  const trips = Array.isArray(payload.trips)
+    ? payload.trips.map(String).join(" + ")
+    : String(payload.trip || "").trim();
+  const when = String(payload.duration || "").trim();
+  const note = String(payload.note || "").trim();
+
+  return {
+    title: kind,
+    daycareName: daycareName || undefined,
+    daycareAddress: daycareAddress || undefined,
+    daycarePhone: daycarePhone || undefined,
+    daycareDays: daycareDays.length ? daycareDays : undefined,
+    daycareSchedule: daycareSchedule || undefined,
+    scheduleLines: scheduleLines.length ? scheduleLines : undefined,
+    customAddress: customAddress || undefined,
+    trips: trips || undefined,
+    when: when || undefined,
+    note: note || undefined,
+    details: row.details || undefined,
+  };
+}
 
 function kindFromChangeRequest(row: {
   title: string;
@@ -264,6 +360,11 @@ export async function loadSchoolOpenRequests(
       : null;
     const waiting =
       row.status === "PENDING" || row.status === "NEEDS_CLARIFICATION";
+    const kind = kindFromChangeRequest(row);
+    const detail =
+      detailFromChangeRequest(row) ||
+      (student ? detailForStudent(student) : "") ||
+      "—";
     rows.push({
       id: row.id,
       name:
@@ -276,14 +377,12 @@ export async function loadSchoolOpenRequests(
         student?.parentName && student.parentName !== "—"
           ? student.parentName
           : "—",
-      kind: kindFromChangeRequest(row),
-      detail:
-        detailFromChangeRequest(row) ||
-        (student ? detailForStudent(student) : "") ||
-        "—",
+      kind,
+      detail,
       requestDate: formatDateTime(row.createdAt),
       company: companyFromRequest(row, student),
       waiting,
+      view: viewFromChangeRequest(row, kind, student),
       sortAt: row.createdAt.getTime(),
     });
   }
@@ -299,7 +398,7 @@ export async function loadSchoolOpenRequests(
           : kindForStudent(student);
     const detail =
       temp.destination === "DAYCARE"
-        ? temp.daycare?.name || "Daycare"
+        ? temp.daycare?.name || student.daycareName || "Daycare"
         : temp.destination === "CUSTOM" && temp.customAddress
           ? formatAddress(temp.customAddress)
           : detailForStudent(student);
@@ -317,6 +416,25 @@ export async function loadSchoolOpenRequests(
       requestDate: formatDateTime(temp.createdAt),
       company: "Waiting for company",
       waiting: true,
+      view: {
+        title: kind,
+        daycareName:
+          temp.destination === "DAYCARE"
+            ? temp.daycare?.name || student.daycareName || undefined
+            : undefined,
+        daycareAddress:
+          temp.destination === "DAYCARE"
+            ? student.daycareAddress || undefined
+            : undefined,
+        daycarePhone:
+          temp.destination === "DAYCARE"
+            ? student.daycarePhone || undefined
+            : undefined,
+        customAddress:
+          temp.destination === "CUSTOM" && temp.customAddress
+            ? formatAddress(temp.customAddress)
+            : undefined,
+      },
       sortAt: temp.createdAt.getTime(),
     });
   }
