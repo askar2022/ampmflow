@@ -11,6 +11,7 @@ import {
 } from "./dates";
 import { sendMail, smtpConfigured } from "./email";
 import { isAimSchool } from "./aim-fleet";
+import { skipAutomaticSchoolEmails } from "./school-fleet";
 import {
   loadLeadershipEmails,
   usableOpsEmail,
@@ -504,11 +505,11 @@ export async function runScheduledFridayLeadershipReports() {
     [];
 
   for (const school of schools) {
-    if (leadershipEmailPausedForSchool(school.name)) {
+    if (skipAutomaticSchoolEmails(school.name)) {
       results.push({
         schoolId: school.id,
         sent: 0,
-        skipped: "paused-aim-or-metro",
+        skipped: "not-live",
       });
       continue;
     }

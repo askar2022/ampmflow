@@ -18,6 +18,7 @@ import {
 } from "./policy";
 import { prisma } from "./prisma";
 import { groupByTeacher, stamp } from "./reports";
+import { skipAutomaticSchoolEmails } from "./school-fleet";
 import { loadDeskStudents, loadStudents } from "./transportation";
 import type { EffectiveStudent } from "./types";
 
@@ -406,10 +407,16 @@ export async function runScheduledTeacherSnapshots() {
   }
   const clock = schoolLocalTime();
 
-  const schools = await prisma.school.findMany({ select: { id: true } });
+  const schools = await prisma.school.findMany({
+    select: { id: true, name: true },
+  });
   const results: Array<{ schoolId: string; sent: number; skipped?: string }> = [];
 
   for (const school of schools) {
+    if (skipAutomaticSchoolEmails(school.name)) {
+      results.push({ schoolId: school.id, sent: 0, skipped: "not-live" });
+      continue;
+    }
     const snapshotTime = await snapshotTimeForSchool(school.id);
     if (!isTeacherSnapshotWindow(snapshotTime)) {
       results.push({ schoolId: school.id, sent: 0, skipped: "outside-window" });

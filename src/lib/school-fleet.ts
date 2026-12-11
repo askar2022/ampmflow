@@ -18,6 +18,22 @@ export function isNiaSchool(name?: string | null) {
   return Boolean(name && /nia|nur/i.test(name));
 }
 
+/** Nia-Nur is the live production school. Aim is set up but not live yet. */
+export function isProductionSchool(name?: string | null) {
+  return isNiaSchool(name);
+}
+
+export function schoolLaunchLabel(name?: string | null) {
+  if (isNiaSchool(name)) return "Production";
+  if (isAimSchool(name)) return "Waiting for school approval";
+  return "Not live yet";
+}
+
+/** Automatic teacher / ops / leadership mail only for the live school. */
+export function skipAutomaticSchoolEmails(name?: string | null) {
+  return !isProductionSchool(name);
+}
+
 export type CompanyFleet = {
   buses: string[];
   vans: { id: string; name: string }[];

@@ -16,6 +16,7 @@ import {
 import { loadPendingInquiries } from "@/lib/inquiries";
 import { roleLabel } from "@/lib/format";
 import { APP_NAME, APP_SUBTITLE } from "@/lib/school";
+import { schoolLaunchLabel } from "@/lib/school-fleet";
 import { APP_ORIGIN, ensureSchoolSlugs, schoolLoginUrl } from "@/lib/school-slug";
 
 export default async function PlatformSchoolsPage({
@@ -107,8 +108,9 @@ export default async function PlatformSchoolsPage({
           <h2 className="text-lg font-semibold text-navy">Add a school</h2>
           <p className="mt-2 text-sm leading-6 text-[#4b5563]">
             This page is only for the AMPM Flow administrator. It is not a
-            school desk. Create the school and its first admin. That admin
-            then adds local staff on Users.
+            school desk. Nia-Nur is the live production school. Aim Academy
+            is set up and waiting for that school to approve going live.
+            Automatic emails only go to production.
           </p>
           <form action={createSchoolForDemo} className="mt-5 grid gap-3 sm:grid-cols-2">
             <input
@@ -228,6 +230,10 @@ export default async function PlatformSchoolsPage({
                         className="size-4 rounded border-[#d8dce2] text-navy focus:ring-2 focus:ring-navy"
                       />
                       {row.name}
+                      <span className="text-xs text-[#4b5563]">
+                        {" "}
+                        · {schoolLaunchLabel(row.name)}
+                      </span>
                     </label>
                   ))}
                 </div>
@@ -327,6 +333,10 @@ export default async function PlatformSchoolsPage({
                               className="size-4 rounded border-[#d8dce2] text-navy focus:ring-2 focus:ring-navy"
                             />
                             {school.name}
+                            <span className="text-xs text-[#4b5563]">
+                              {" "}
+                              · {schoolLaunchLabel(school.name)}
+                            </span>
                           </label>
                         ))}
                       </div>
@@ -369,15 +379,21 @@ export default async function PlatformSchoolsPage({
         <section className="rounded-[20px] border border-[#e8e8ea] bg-white p-6 shadow-[0_16px_48px_rgba(15,23,42,0.08)]">
           <h2 className="text-lg font-semibold text-navy">Schools on AMPM Flow</h2>
           <p className="mt-2 text-sm text-[#4b5563]">
-            If you forget a school login, the admin email is here. You can also
-            set a new password for that person.
+            Production is Nia-Nur. Aim stays waiting for school approval until
+            they say they are ready. If you forget a school login, the admin
+            email is here. You can also set a new password for that person.
           </p>
           <ul className="mt-4 divide-y divide-line">
             {schools.map((row) => {
               const logins = staff.filter((user) => user.schoolId === row.id);
               return (
                 <li key={row.id} className="py-4">
-                  <div className="font-medium text-navy">{row.name}</div>
+                  <div className="font-medium text-navy">
+                    {row.name}
+                    <span className="ml-2 text-sm font-normal text-[#4b5563]">
+                      {schoolLaunchLabel(row.name)}
+                    </span>
+                  </div>
                   {row.slug ? (
                     <div className="mt-1 text-sm text-[#4b5563]">
                       {schoolLoginUrl(row.slug)}

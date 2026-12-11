@@ -18,6 +18,7 @@ import {
 import { prisma } from "./prisma";
 import { changeList, groupByTeacher, stamp } from "./reports";
 import { usableTeacherEmail } from "./teacher-snapshot";
+import { skipAutomaticSchoolEmails } from "./school-fleet";
 import { loadStudents } from "./transportation";
 import type { EffectiveStudent } from "./types";
 
@@ -694,10 +695,16 @@ export async function runScheduledOpsChangeDigests() {
     return { ran: false as const, reason: "outside-window", schools: 0 };
   }
 
-  const schools = await prisma.school.findMany({ select: { id: true } });
+  const schools = await prisma.school.findMany({
+    select: { id: true, name: true },
+  });
   const results: Array<{ schoolId: string; sent: number; skipped?: string }> = [];
 
   for (const school of schools) {
+    if (skipAutomaticSchoolEmails(school.name)) {
+      results.push({ schoolId: school.id, sent: 0, skipped: "not-live" });
+      continue;
+    }
     const actor = await prisma.user.findFirst({
       where: {
         schoolId: school.id,
