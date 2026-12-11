@@ -7,7 +7,7 @@ import {
   parentPickupToday,
 } from "@/lib/gate";
 import { pickupList } from "@/lib/reports";
-import { loadStudents } from "@/lib/transportation";
+import { loadDeskStudents } from "@/lib/transportation";
 import { StatusBadge } from "@/components/StatusBadge";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,7 @@ export default async function PickupPage() {
   const gatePickup = parentPickupToday(roster);
   const fallback =
     gatePickup.length === 0
-      ? pickupList(await loadStudents(session.schoolId), "PM")
+      ? pickupList((await loadDeskStudents(session.schoolId)).students, "PM")
       : [];
   const confirmed = gatePickup.filter(
     (student) => student.pmDismissal === "PARENT_PICKUP_CONFIRMED",

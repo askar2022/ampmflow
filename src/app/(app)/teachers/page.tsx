@@ -1,6 +1,6 @@
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { loadStudents } from "@/lib/transportation";
+import { loadDeskStudents } from "@/lib/transportation";
 import {
   clearPlaceholderTeacherEmails,
   teacherEmailPlan,
@@ -14,7 +14,7 @@ export default async function TeachersPage() {
   if (!session) return null;
   await clearPlaceholderTeacherEmails(session.schoolId);
   const [students, teachers] = await Promise.all([
-    loadStudents(session.schoolId),
+    loadDeskStudents(session.schoolId).then((desk) => desk.students),
     prisma.teacher.findMany({
       where: { schoolId: session.schoolId },
       include: { classroom: true },

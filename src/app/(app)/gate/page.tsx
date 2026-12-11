@@ -8,7 +8,7 @@ import {
   loadImportSummary,
 } from "@/lib/gate";
 import { listBusNumbers } from "@/app/actions/plans";
-import { loadStudents } from "@/lib/transportation";
+import { loadDeskStudents } from "@/lib/transportation";
 import { LiveRefresh } from "@/components/LiveRefresh";
 import { GateBoard } from "./GateBoard";
 
@@ -29,7 +29,7 @@ export default async function GatePage() {
   const [students, importSummary, plans, listed] = await Promise.all([
     loadGateRoster(session.schoolId),
     loadImportSummary(session.schoolId),
-    loadStudents(session.schoolId),
+    loadDeskStudents(session.schoolId).then((desk) => desk.students),
     listBusNumbers(session.schoolId),
   ]);
 

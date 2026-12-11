@@ -1,7 +1,7 @@
 import { getSession } from "@/lib/auth";
 import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
-import { loadStudents } from "@/lib/transportation";
+import { loadDeskStudents } from "@/lib/transportation";
 import { loadChangeEvents } from "@/lib/operations";
 import { eventPlanLabel } from "@/lib/operations";
 import { formatTime } from "@/lib/dates";
@@ -12,11 +12,11 @@ export default async function TeacherPage() {
   const session = await getSession();
   if (!session) return null;
 
-  let students: Awaited<ReturnType<typeof loadStudents>> = [];
+  let students: Awaited<ReturnType<typeof loadDeskStudents>>["students"] = [];
   let heading = "School dismissal list";
   let events: Awaited<ReturnType<typeof loadChangeEvents>> = [];
   try {
-    students = await loadStudents(session.schoolId);
+    students = (await loadDeskStudents(session.schoolId)).students;
     if (session.teacherId) {
       const teacher = await prisma.teacher.findUnique({
         where: { id: session.teacherId },

@@ -1,6 +1,6 @@
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { loadStudents } from "@/lib/transportation";
+import { loadDeskStudents } from "@/lib/transportation";
 import { loadCheckInSummary } from "@/lib/operations";
 import {
   checkInWorkbook,
@@ -43,7 +43,7 @@ export async function GET(request: Request) {
         : "checkin"
   ) as ReportKind;
 
-  let students = await loadStudents(session.schoolId);
+  let students = (await loadDeskStudents(session.schoolId)).students;
   if (session.role === "TEACHER" && session.teacherId) {
     const teacher = await prisma.teacher.findUnique({
       where: { id: session.teacherId },
