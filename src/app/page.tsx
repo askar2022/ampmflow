@@ -93,9 +93,11 @@ export default async function Home({
                 ? "This account is waiting for approval."
                 : error === "admin"
                   ? "This sign-in is only for the AMPM Flow administrator."
-                  : error === "1" || error === "db"
-                    ? "That email or password is not recognized."
-                    : undefined
+                  : error === "db"
+                    ? "Database is busy or unreachable. Open Supabase and confirm the project is not paused, wait one minute, then try again."
+                    : error === "1"
+                      ? "That email or password is not recognized."
+                      : undefined
             }
           />
         </section>
