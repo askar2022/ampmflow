@@ -9,7 +9,7 @@ import { ReceptionDesk } from "./ReceptionDesk";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const DESK_CAP = 10;
+const DESK_CAP = 40;
 const SEARCH_CAP = 40;
 
 export default async function DashboardPage({

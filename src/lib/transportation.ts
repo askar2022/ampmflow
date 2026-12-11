@@ -400,12 +400,30 @@ function rosterWhereSql(schoolId: string, options: RosterOptions = {}) {
   return Prisma.join(parts, " AND ");
 }
 
-/** Postgres rejects parameterized LIMIT/OFFSET from Prisma.sql. */
-function sqlLimit(options: RosterOptions) {
-  if (options.take == null) return Prisma.empty;
-  const take = Math.max(0, Math.floor(Number(options.take)));
-  const skip = Math.max(0, Math.floor(Number(options.skip ?? 0)));
-  return Prisma.raw(`LIMIT ${take} OFFSET ${skip}`);
+async function loadDeskPageIds(schoolId: string, options: RosterOptions) {
+  const needle = options.query?.trim();
+  return prisma.student.findMany({
+    where: {
+      schoolId,
+      active: true,
+      ...(options.classroomId ? { classroomId: options.classroomId } : {}),
+      ...(options.studentIds?.length ? { id: { in: options.studentIds } } : {}),
+      ...(needle
+        ? {
+            OR: [
+              { firstName: { contains: needle, mode: "insensitive" } },
+              { lastName: { contains: needle, mode: "insensitive" } },
+              { studentId: { contains: needle, mode: "insensitive" } },
+              { parentName: { contains: needle, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    },
+    select: { id: true },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    take: options.take,
+    skip: options.skip ?? 0,
+  });
 }
 
 export async function countDeskStudents(
@@ -452,14 +470,7 @@ export async function loadDeskStudents(
   day = todayKey(),
   options: RosterOptions = {},
 ) {
-  const whereSql = rosterWhereSql(schoolId, options);
-  const pageRows = await prisma.$queryRaw<Array<{ id: string }>>`
-    SELECT s.id
-    FROM "Student" s
-    WHERE ${whereSql}
-    ORDER BY s."lastName", s."firstName"
-    ${sqlLimit(options)}
-  `;
+  const pageRows = await loadDeskPageIds(schoolId, options);
   const pageIds = pageRows.map((row) => row.id);
   const studentVanId: Record<string, string> = {};
   if (!pageIds.length) {
@@ -467,7 +478,11 @@ export async function loadDeskStudents(
   }
 
   const ids = Prisma.join(pageIds);
-  const [detailRows, assignments, temps] = await Promise.all([
+  let detailRows: DeskSqlRow[] = [];
+  let assignments: DeskPlanSqlRow[] = [];
+  let temps: DeskPlanSqlRow[] = [];
+  try {
+    [detailRows, assignments, temps] = await Promise.all([
     prisma.$queryRaw<DeskSqlRow[]>`
       SELECT
         s.id,
@@ -553,6 +568,72 @@ export async function loadDeskStudents(
         AND tc."studentId" IN (${ids})
     `,
   ]);
+  } catch (error) {
+    console.error("Desk detail SQL failed, using Prisma fallback", error);
+    const fallback = await prisma.student.findMany({
+      where: { id: { in: pageIds } },
+      select: {
+        id: true,
+        studentId: true,
+        firstName: true,
+        lastName: true,
+        grade: true,
+        parentName: true,
+        parentPhone: true,
+        parentPhone2: true,
+        parentEmail: true,
+        emergencyName: true,
+        emergencyPhone: true,
+        notes: true,
+        enrollmentSource: true,
+        classroomId: true,
+        vehicleId: true,
+        classroom: {
+          select: {
+            name: true,
+            teachers: {
+              select: { name: true, email: true },
+              take: 1,
+              orderBy: { name: "asc" },
+            },
+          },
+        },
+        homeAddress: {
+          select: { line1: true, city: true, state: true, zip: true },
+        },
+      },
+    });
+    detailRows = fallback.map((row) => ({
+      id: row.id,
+      studentId: row.studentId,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      grade: row.grade,
+      parentName: row.parentName,
+      parentPhone: row.parentPhone,
+      parentPhone2: row.parentPhone2,
+      parentEmail: row.parentEmail,
+      emergencyName: row.emergencyName,
+      emergencyPhone: row.emergencyPhone,
+      notes: row.notes,
+      enrollmentSource: row.enrollmentSource,
+      classroomId: row.classroomId,
+      vehicleId: row.vehicleId,
+      classroomName: row.classroom?.name ?? null,
+      teacherName: row.classroom?.teachers[0]?.name ?? null,
+      teacherEmail: row.classroom?.teachers[0]?.email ?? null,
+      line1: row.homeAddress?.line1 ?? null,
+      city: row.homeAddress?.city ?? null,
+      state: row.homeAddress?.state ?? null,
+      zip: row.homeAddress?.zip ?? null,
+      daycareName: null,
+      daycarePhone: null,
+      daycareLine1: null,
+      daycareCity: null,
+      daycareState: null,
+      daycareZip: null,
+    }));
+  }
 
   const byId = new Map(detailRows.map((row) => [row.id, row]));
   const rows = pageIds

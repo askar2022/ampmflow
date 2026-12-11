@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
 import { prisma } from "@/lib/prisma";
 import { getSchoolIdentityById } from "@/lib/school";
 import { ImportForm } from "../students/import/ImportForm";
@@ -10,63 +9,181 @@ import { StudentArchive } from "./StudentArchive";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export default async function RosterPage() {
+const ROSTER_PAGE_SIZE = 40;
+
+export default async function RosterPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; page?: string }>;
+}) {
   const session = await getSession();
   if (!session) return null;
+  const { q = "", page: pageRaw = "1" } = await searchParams;
+  const query = q.trim();
+  const page = Math.max(1, Number.parseInt(pageRaw, 10) || 1);
+  const skip = (page - 1) * ROSTER_PAGE_SIZE;
 
   const canUpload =
     session.role === "ADMINISTRATOR" || session.role === "COORDINATOR";
-  let students = 0;
-  let archived: Array<{
-    id: string;
-    firstName: string;
-    lastName: string;
-    grade: string;
-  }> = [];
-  let school: Awaited<ReturnType<typeof getSchoolIdentityById>> = null;
-  try {
-    const [count, archivedRows, schoolRow] = await Promise.all([
-      prisma.student.count({
-        where: { schoolId: session.schoolId, active: true },
-      }),
-      canUpload
-        ? prisma.student
-            .findMany({
-              where: { schoolId: session.schoolId, active: false },
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                grade: true,
+
+  const needle = query || undefined;
+  const where = {
+    schoolId: session.schoolId,
+    active: true,
+    ...(needle
+      ? {
+          OR: [
+            { firstName: { contains: needle, mode: "insensitive" as const } },
+            { lastName: { contains: needle, mode: "insensitive" as const } },
+            { studentId: { contains: needle, mode: "insensitive" as const } },
+          ],
+        }
+      : {}),
+  };
+
+  const [rosterRows, rosterTotal, archived, school] = await Promise.all([
+    prisma.student
+      .findMany({
+        where,
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          grade: true,
+          classroom: {
+            select: {
+              teachers: {
+                select: { name: true },
+                take: 1,
+                orderBy: { name: "asc" },
               },
-              orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-              take: 200,
-            })
-            .catch(() => [])
-        : Promise.resolve([]),
-      getSchoolIdentityById(session.schoolId),
-    ]);
-    students = count;
-    archived = archivedRows;
-    school = schoolRow;
-  } catch (error) {
-    if (isNextNavigation(error)) throw error;
-    console.error("Roster load failed", error);
-    return <PageBusy title="Roster is busy" href="/buses" />;
-  }
+            },
+          },
+        },
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+        take: ROSTER_PAGE_SIZE,
+        skip,
+      })
+      .catch(() => []),
+    prisma.student.count({ where }).catch(() => 0),
+    canUpload
+      ? prisma.student
+          .findMany({
+            where: { schoolId: session.schoolId, active: false },
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              grade: true,
+            },
+            orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+            take: 200,
+          })
+          .catch(() => [])
+      : Promise.resolve([]),
+    getSchoolIdentityById(session.schoolId).catch(() => null),
+  ]);
+
+  let students = needle
+    ? await prisma.student
+        .count({
+          where: { schoolId: session.schoolId, active: true },
+        })
+        .catch(() => rosterTotal)
+    : rosterTotal;
+  students = Math.max(students, rosterRows.length, rosterTotal);
+  const pages = Math.max(1, Math.ceil(Math.max(rosterTotal, 1) / ROSTER_PAGE_SIZE));
+  const safePage = Math.min(page, pages);
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="font-serif text-4xl">Roster</h1>
         <p className="mt-1 max-w-2xl text-muted">
-          Upload the school student list here. Students then show on Front
-          Desk. After a bus is assigned, print that driver list on Print list.
+          Upload the school student list here. Students stay saved — this list
+          did not delete them. Front Desk also shows these students.
         </p>
         <p className="mt-2 text-sm font-semibold text-navy">
-          {students} student{students === 1 ? "" : "s"} on Front Desk
+          {students} student{students === 1 ? "" : "s"} on the roster
         </p>
       </div>
+
+      <section className="rounded-2xl border border-line bg-card p-5">
+        <h2 className="font-serif text-2xl">Student list</h2>
+        <form className="mt-4 flex flex-wrap gap-2" action="/buses">
+          <input
+            type="search"
+            name="q"
+            defaultValue={query}
+            placeholder="Search name or student ID"
+            className="min-w-[220px] flex-1 rounded-xl border border-line bg-paper px-4 py-2.5 text-sm"
+          />
+          <button
+            type="submit"
+            className="rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white"
+          >
+            Search
+          </button>
+        </form>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-muted">
+              <tr>
+                <th className="py-2 pr-3">Student</th>
+                <th className="py-2 pr-3">Grade</th>
+                <th className="py-2">Teacher</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rosterRows.map((row) => (
+                <tr key={row.id} className="border-t border-line">
+                  <td className="py-2 pr-3 font-semibold">
+                    <Link href={`/students/${row.id}`} className="hover:underline">
+                      {row.firstName} {row.lastName}
+                    </Link>
+                  </td>
+                  <td className="py-2 pr-3">{row.grade}</td>
+                  <td className="py-2">
+                    {row.classroom?.teachers[0]?.name || "—"}
+                  </td>
+                </tr>
+              ))}
+              {!rosterRows.length ? (
+                <tr>
+                  <td colSpan={3} className="py-4 text-muted">
+                    {query
+                      ? "No students match this search."
+                      : "No students loaded yet. Upload the Excel file below."}
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+        {pages > 1 && rosterTotal > 0 ? (
+          <p className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+            {safePage > 1 ? (
+              <Link
+                href={`/buses?q=${encodeURIComponent(query)}&page=${safePage - 1}`}
+                className="font-semibold text-blue"
+              >
+                Previous
+              </Link>
+            ) : null}
+            <span className="text-muted">
+              Page {safePage} of {pages}
+            </span>
+            {safePage < pages ? (
+              <Link
+                href={`/buses?q=${encodeURIComponent(query)}&page=${safePage + 1}`}
+                className="font-semibold text-blue"
+              >
+                Next
+              </Link>
+            ) : null}
+          </p>
+        ) : null}
+      </section>
 
       {canUpload ? (
         <div>

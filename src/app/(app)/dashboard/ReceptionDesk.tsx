@@ -630,7 +630,7 @@ export function ReceptionDesk({
                   <td colSpan={11} className="px-4 py-3 text-muted">
                     {serverQuery
                       ? "No student matches that name."
-                      : "Type a student name to look them up."}
+                      : "No students on the roster yet. Load them on Roster."}
                   </td>
                 </tr>
               ) : !matches.length ? (
