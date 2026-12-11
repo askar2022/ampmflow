@@ -1,6 +1,7 @@
 import { AIM_FLEET_LABELS, isAimSchool } from "./aim-fleet";
+import { loadSchoolNameHttp } from "./desk-http";
 import { loadVehicles } from "./gate";
-import { prisma } from "./prisma";
+import { isDatabaseConfigured, prisma } from "./prisma";
 import { companyFleetForSchool } from "./school-fleet";
 import { parentSmsNumbers } from "./sms";
 import { loadStudents } from "./transportation";
@@ -112,10 +113,15 @@ export function lateAlertSms(args: {
 }
 
 export async function loadLateRides(schoolId: string): Promise<LateRide[]> {
-  const school = await prisma.school.findUnique({
-    where: { id: schoolId },
-    select: { name: true },
-  });
+  const school =
+    (await loadSchoolNameHttp(schoolId).catch(() => null)) ||
+    (isDatabaseConfigured()
+      ? await prisma.school.findUnique({
+          where: { id: schoolId },
+          select: { name: true },
+        })
+      : null);
+  if (!school?.name) return [];
 
   // Known fleets — no full roster scan on Late Bus Alert open.
   if (isAimSchool(school?.name)) {
@@ -152,11 +158,13 @@ export async function loadLateRides(schoolId: string): Promise<LateRide[]> {
 
   const [vehicles, routes] = await Promise.all([
     loadVehicles(schoolId).catch(() => []),
-    prisma.busRoute.findMany({
-      where: { schoolId },
-      select: { number: true },
-      orderBy: { number: "asc" },
-    }),
+    isDatabaseConfigured()
+      ? prisma.busRoute.findMany({
+          where: { schoolId },
+          select: { number: true },
+          orderBy: { number: "asc" },
+        })
+      : Promise.resolve([] as Array<{ number: string }>),
   ]);
 
   const rides = new Map<string, LateRide>();

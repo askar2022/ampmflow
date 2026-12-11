@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
+import { isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
 import { GpsReportBoard } from "@/components/GpsReportBoard";
 import { todayKey } from "@/lib/dates";
@@ -27,7 +27,8 @@ export default async function CompanyGpsReportPage({
     schools = await loadCompanySchools(session);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="GPS Report is busy" href="/company/gps-report" />;
+    console.error("Company schools failed", error);
+    schools = [];
   }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
@@ -57,7 +58,9 @@ export default async function CompanyGpsReportPage({
     ]);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="GPS Report is busy" href="/company/gps-report" />;
+    console.error("Company GPS report failed", error);
+    rows = [];
+    days = [];
   }
 
   if (aimSchool) {

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
+import { isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
 import { loadLateRides } from "@/lib/late-alert";
 import { loadLateAlertStaffPhones } from "@/lib/late-alert-staff";
@@ -21,7 +21,8 @@ export default async function CompanyLateAlertPage({
     schools = await loadCompanySchools(session);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Late Bus Alert is busy" href="/company/alerts" />;
+    console.error("Company schools failed", error);
+    schools = [];
   }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
@@ -50,7 +51,9 @@ export default async function CompanyLateAlertPage({
     ]);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Late Bus Alert is busy" href="/company/alerts" />;
+    console.error("Company late alert failed", error);
+    rides = [];
+    staffPhones = { phone1: "", phone2: "" };
   }
 
   return (

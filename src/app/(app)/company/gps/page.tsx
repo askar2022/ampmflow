@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
+import { isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
 import { LiveGpsBoard } from "@/components/LiveGpsBoard";
 import { todayKey } from "@/lib/dates";
@@ -13,7 +13,6 @@ import {
 } from "@/lib/gps-log";
 import { fetchOneStepLiveBuses } from "@/lib/onestep-gps";
 import { companyFleetForSchool } from "@/lib/school-fleet";
-import { prisma } from "@/lib/prisma";
 
 export default async function CompanyLiveGpsPage({
   searchParams,
@@ -30,7 +29,8 @@ export default async function CompanyLiveGpsPage({
     schools = await loadCompanySchools(session);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Live GPS is busy" href="/company/gps" />;
+    console.error("Company schools failed", error);
+    schools = [];
   }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
@@ -57,11 +57,7 @@ export default async function CompanyLiveGpsPage({
     [routes, feed, arrivals, arrivalDays] = await Promise.all([
     fleet?.locked
       ? Promise.resolve(fleet.buses.map((number) => ({ number })))
-      : prisma.busRoute.findMany({
-          where: { schoolId: selected.id },
-          select: { number: true },
-          orderBy: { number: "asc" },
-        }),
+      : Promise.resolve([] as Array<{ number: string }>),
     fetchOneStepLiveBuses(selected.name).catch(() => ({
       configured: false,
       live: false,
@@ -75,7 +71,18 @@ export default async function CompanyLiveGpsPage({
     ]);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Live GPS is busy" href="/company/gps" />;
+    console.error("Company live GPS failed", error);
+    routes = fleet?.buses.map((number) => ({ number })) ?? [];
+    feed = {
+      configured: false,
+      live: false,
+      school: null,
+      buses: [],
+      fetchedAt: new Date().toISOString(),
+      error: "Live GPS unavailable right now.",
+    };
+    arrivals = [];
+    arrivalDays = [];
   }
 
   const aimSchool = /aim/i.test(selected.name);

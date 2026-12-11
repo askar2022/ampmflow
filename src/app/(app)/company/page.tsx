@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
-import { prisma } from "@/lib/prisma";
+import { isNextNavigation } from "@/components/PageBusy";
 import { isAimSchool } from "@/lib/aim-fleet";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadVehicles } from "@/lib/gate";
 import { formatDateTime, schoolLocalTime } from "@/lib/dates";
 import { companyFleetForSchool } from "@/lib/school-fleet";
@@ -187,13 +187,17 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
     locked
       ? Promise.resolve([[]] as Array<Array<{ number: string }>>)
       : Promise.all(
-          schoolIds.map((schoolId) =>
-            prisma.busRoute.findMany({
-              where: { schoolId },
-              select: { number: true },
-              orderBy: { number: "asc" },
-            }),
-          ),
+          schoolIds.map(async (schoolId) => {
+            const db = supabaseAdmin();
+            if (!db) return [];
+            const { data } = await db
+              .from("BusRoute")
+              .select("number")
+              .eq("schoolId", schoolId);
+            return (data || []).map((row) => ({
+              number: String(row.number || ""),
+            }));
+          }),
         ),
   ]);
   const vehicles = vehicleLists.flat();
@@ -299,6 +303,9 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
   };
 }
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 export default async function CompanyPage({
   searchParams,
 }: {
@@ -315,7 +322,8 @@ export default async function CompanyPage({
     schools = await loadCompanySchools(session);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Open requests are busy" href="/company" />;
+    console.error("Company schools failed", error);
+    schools = [];
   }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||
@@ -333,12 +341,22 @@ export default async function CompanyPage({
     );
   }
 
+  const fleet = companyFleetForSchool(selected.name);
   let desk: CompanyDesk;
   try {
     desk = await loadSchoolDesk(selected);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Open requests are busy" href="/company" />;
+    console.error("Company desk failed", error);
+    desk = {
+      schoolId: selected.id,
+      schoolName: selected.name,
+      buses: fleet?.buses ?? [],
+      vans: fleet?.vans ?? [],
+      aimSchool: isAimSchool(selected.name),
+      hideVan: fleet?.hideVan ?? isAimSchool(selected.name),
+      rows: [],
+    };
   }
 
   return (

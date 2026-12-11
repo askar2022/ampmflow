@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { PageBusy, isNextNavigation } from "@/components/PageBusy";
+import { isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
 import { loadPrintDriverLists } from "@/lib/ridership";
 import { companyFleetForSchool } from "@/lib/school-fleet";
@@ -82,7 +82,7 @@ export default async function CompanyPrintPage({
     schools = await loadCompanySchools(session);
   } catch (error) {
     if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Print list is busy" href="/company/print" />;
+    schools = [];
   }
   const selected =
     schools.find((school) => school.id === wanted || school.slug === wanted) ||

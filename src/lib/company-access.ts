@@ -1,9 +1,10 @@
-import { prisma } from "@/lib/prisma";
+import { isDatabaseConfigured, prisma } from "@/lib/prisma";
 import {
   loadSchoolDeskNotifyEmails,
   saveSchoolBusCompanyEmail,
   usableOpsEmail,
 } from "@/lib/ops-change-emails";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { SessionUser } from "@/lib/types";
 
 export type CompanySchool = {
@@ -14,6 +15,56 @@ export type CompanySchool = {
 
 function nameKey(name: string) {
   return name.trim().toLowerCase();
+}
+
+async function loadAllSchoolsHttp(): Promise<CompanySchool[] | null> {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const { data, error } = await db.from("School").select("id, name, slug");
+  if (error) {
+    console.error("Supabase company schools failed", error.message);
+    return null;
+  }
+  return (data || []).map((row) => ({
+    id: String(row.id),
+    name: String(row.name || ""),
+    slug: (row.slug as string | null) || null,
+  }));
+}
+
+async function loadCompanySchoolsHttp(user: SessionUser): Promise<CompanySchool[] | null> {
+  const all = await loadAllSchoolsHttp();
+  if (!all) return null;
+  const email = usableOpsEmail(user.email);
+  const db = supabaseAdmin();
+  const emailIds = new Set<string>();
+  if (db && email) {
+    const { data } = await db
+      .from("SchoolSettings")
+      .select("schoolId, busCompanyEmail");
+    for (const row of data || []) {
+      if (usableOpsEmail(String(row.busCompanyEmail || "")) === email) {
+        emailIds.add(String(row.schoolId));
+      }
+    }
+  }
+
+  let matched = all.filter((school) => emailIds.has(school.id));
+  if (!matched.length) {
+    const home = all.find((school) => school.id === user.schoolId);
+    if (home) matched = [home];
+  }
+  const names = new Set(matched.map((school) => nameKey(school.name)));
+  const byName = new Map<string, CompanySchool>();
+  for (const school of all) {
+    const key = nameKey(school.name);
+    if (!names.has(key) && !matched.some((row) => row.id === school.id)) {
+      continue;
+    }
+    const existing = byName.get(key);
+    if (!existing || emailIds.has(school.id)) byName.set(key, school);
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 let companyColumnsReady: Promise<void> | null = null;
@@ -76,6 +127,17 @@ export async function loadSchoolsByPendingRequestEmail(email: string) {
 
 /** Every school row that shares this campus name (duplicate Aim rows, etc.). */
 export async function companySchoolGroupIds(school: CompanySchool) {
+  const all = await loadAllSchoolsHttp().catch(() => null);
+  if (all) {
+    const key = nameKey(school.name);
+    return [
+      ...new Set([
+        school.id,
+        ...all.filter((row) => nameKey(row.name) === key).map((row) => row.id),
+      ]),
+    ];
+  }
+  if (!isDatabaseConfigured()) return [school.id];
   const rows = await prisma.school.findMany({
     where: { name: { equals: school.name, mode: "insensitive" } },
     select: { id: true },
@@ -105,6 +167,13 @@ export async function assignCompanySchools(email: string, schoolIds: string[]) {
 }
 
 export async function loadCompanySchools(user: SessionUser) {
+  const viaHttp = await loadCompanySchoolsHttp(user).catch((error) => {
+    console.error("HTTP company schools failed", error);
+    return null;
+  });
+  if (viaHttp) return viaHttp;
+  if (!isDatabaseConfigured()) return [];
+
   // Prefer linked schools first — skip the heavy pending-request scan when linked.
   const emailMatches = await loadSchoolsByCompanyEmail(user.email);
   const pendingMatches = emailMatches.length
@@ -156,10 +225,15 @@ export async function canCompanyAccessSchool(
   if (user.role !== "BUS_COMPANY") return false;
   const schools = await loadCompanySchools(user);
   if (schools.some((school) => school.id === schoolId)) return true;
-  const target = await prisma.school.findUnique({
-    where: { id: schoolId },
-    select: { name: true },
-  });
+  const all = await loadAllSchoolsHttp().catch(() => null);
+  const target = all
+    ? all.find((school) => school.id === schoolId)
+    : isDatabaseConfigured()
+      ? await prisma.school.findUnique({
+          where: { id: schoolId },
+          select: { name: true },
+        })
+      : null;
   if (!target) return false;
   const key = nameKey(target.name);
   return schools.some((school) => nameKey(school.name) === key);

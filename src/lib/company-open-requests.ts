@@ -1,8 +1,10 @@
 import { todayKey } from "./dates";
-import { prisma } from "./prisma";
+import { loadDeskStudentsHttp } from "./desk-http";
 import { isWaitingRide } from "./format";
+import { isDatabaseConfigured, prisma } from "./prisma";
+import { supabaseAdmin } from "./supabase-admin";
 import { toEffective } from "./transportation";
-import type { EffectiveStudent } from "./types";
+import type { EffectiveStudent, PlanSnapshot, Trip } from "./types";
 
 type OpenRequestRow = {
   id: string;
@@ -101,6 +103,126 @@ const studentInclude = {
   },
 } as const;
 
+function emptyPlan(trip: Trip): PlanSnapshot {
+  return {
+    trip,
+    type: null,
+    destination: null,
+    busNumber: null,
+    daycareName: null,
+    customAddress: null,
+    waitingForAssignment: false,
+    notes: "",
+    pickupTime: "",
+    source: "MISSING",
+    location: "See coordinator",
+  };
+}
+
+function stubStudent(id: string, title: string): EffectiveStudent {
+  const fullName = nameFromRouteTitle(title) || "Student";
+  const parts = fullName.split(/\s+/).filter(Boolean);
+  return {
+    id,
+    studentId: "",
+    firstName: parts[0] || "Student",
+    lastName: parts.slice(1).join(" "),
+    fullName,
+    grade: "—",
+    parentName: "—",
+    parentPhone: "—",
+    parentPhone2: "",
+    parentEmail: "",
+    emergencyName: "",
+    emergencyPhone: "",
+    homeAddress: "—",
+    daycareName: null,
+    daycareAddress: null,
+    daycarePhone: null,
+    classroomId: "",
+    classroomName: "Unassigned",
+    teacherName: "Unassigned",
+    teacherEmail: "",
+    notes: "",
+    enrollmentSource: "RETURNING",
+    am: emptyPlan("AM"),
+    pm: emptyPlan("PM"),
+    lastUpdatedBy: null,
+    lastUpdatedAt: null,
+  };
+}
+
+async function loadCompanyOpenRequestsHttp(
+  schoolIds: string[],
+): Promise<CompanyOpenStudent[] | null> {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const { data, error } = await db
+    .from("ChangeRequest")
+    .select(
+      "id, schoolId, studentId, title, details, payload, status, createdAt, createdById, busNumber, source",
+    )
+    .in("schoolId", schoolIds)
+    .in("status", ["PENDING", "NEEDS_CLARIFICATION", "COMPLETED"])
+    .order("createdAt", { ascending: false })
+    .limit(250);
+  if (error) {
+    console.error("Supabase company open requests failed", error.message);
+    return null;
+  }
+  const openRequests = (data || []).filter(
+    (row) =>
+      !(
+        row.source === "BUS_COMPANY" &&
+        /needs clarification/i.test(String(row.title || ""))
+      ),
+  );
+  const idsBySchool = new Map<string, string[]>();
+  for (const row of openRequests) {
+    const studentId = row.studentId ? String(row.studentId) : "";
+    const schoolId = String(row.schoolId || "");
+    if (!studentId || !schoolId) continue;
+    const list = idsBySchool.get(schoolId) || [];
+    list.push(studentId);
+    idsBySchool.set(schoolId, list);
+  }
+  const byStudentId = new Map<string, EffectiveStudent>();
+  await Promise.all(
+    [...idsBySchool.entries()].map(async ([schoolId, ids]) => {
+      const unique = [...new Set(ids)];
+      const desk = await loadDeskStudentsHttp(schoolId, {
+        studentIds: unique,
+        take: Math.max(unique.length, 1),
+      }).catch(() => null);
+      for (const student of desk?.students || []) {
+        byStudentId.set(student.id, student);
+      }
+    }),
+  );
+
+  const result: CompanyOpenStudent[] = [];
+  for (const row of openRequests) {
+    const studentId = row.studentId ? String(row.studentId) : "";
+    const student = studentId
+      ? byStudentId.get(studentId) || stubStudent(studentId, String(row.title || ""))
+      : stubStudent(String(row.id), String(row.title || ""));
+    result.push({
+      id: String(row.id),
+      student,
+      requestedAt: row.createdAt ? new Date(String(row.createdAt)) : new Date(),
+      changeRequestId: String(row.id),
+      status: String(row.status || "PENDING"),
+      busNumber: (row.busNumber as string | null) || null,
+      title: String(row.title || ""),
+      details: String(row.details || ""),
+      payload: (row.payload as string | null) || null,
+    });
+  }
+  return result.sort(
+    (a, b) => b.requestedAt.getTime() - a.requestedAt.getTime(),
+  );
+}
+
 /**
  * Permanent company log — every school request stays, newest first.
  * One row per ChangeRequest (not per student).
@@ -116,6 +238,13 @@ export async function loadCompanyOpenRequests(
     ),
   ];
   if (!schoolIds.length) return [];
+
+  const viaHttp = await loadCompanyOpenRequestsHttp(schoolIds).catch((error) => {
+    console.error("HTTP company open requests failed", error);
+    return null;
+  });
+  if (viaHttp) return viaHttp;
+  if (!isDatabaseConfigured()) return [];
 
   const openRequests = (await prisma.changeRequest.findMany({
     where: {

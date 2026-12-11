@@ -1,5 +1,6 @@
-import { prisma } from "./prisma";
+import { isDatabaseConfigured, prisma } from "./prisma";
 import { parentSmsNumbers } from "./sms";
+import { supabaseAdmin } from "./supabase-admin";
 
 let staffColumnsReady: Promise<void> | null = null;
 
@@ -27,6 +28,19 @@ export type LateAlertStaffPhones = {
 export async function loadLateAlertStaffPhones(
   schoolId: string,
 ): Promise<LateAlertStaffPhones> {
+  const db = supabaseAdmin();
+  if (db) {
+    const { data } = await db
+      .from("SchoolSettings")
+      .select("lateAlertStaffPhone1, lateAlertStaffPhone2")
+      .eq("schoolId", schoolId)
+      .maybeSingle();
+    return {
+      phone1: String(data?.lateAlertStaffPhone1 || ""),
+      phone2: String(data?.lateAlertStaffPhone2 || ""),
+    };
+  }
+  if (!isDatabaseConfigured()) return { phone1: "", phone2: "" };
   await ensureLateAlertStaffColumns();
   try {
     const rows = await prisma.$queryRaw<
