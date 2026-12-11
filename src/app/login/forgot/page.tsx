@@ -19,11 +19,12 @@ export default async function ForgotPasswordPage({
   const fromCompany = company === "1";
   const school = !fromCompany && slug ? await findSchoolBySlug(slug) : null;
   const identity = school ? await getSchoolIdentityById(school.id) : null;
+  // Platform admin returns to home (/), not /login — /login can time out when the DB is slow.
   const signIn = fromCompany
     ? "/buscompany"
     : school
       ? schoolLoginPath(school.slug || slug || "")
-      : "/login";
+      : "/";
 
   return (
     <LoginFrame

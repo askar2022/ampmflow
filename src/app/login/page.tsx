@@ -10,11 +10,32 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string; requested?: string; reset?: string }>;
 }) {
   const { error, requested, reset } = await searchParams;
-  const db = await checkDatabase();
+  // Cap DB probe so a slow Supabase pooler cannot crash / time out the page.
+  const db = await Promise.race([
+    checkDatabase(),
+    new Promise<Awaited<ReturnType<typeof checkDatabase>>>((resolve) =>
+      setTimeout(
+        () =>
+          resolve({
+            ok: false,
+            reason: "unreachable",
+            host: "",
+            port: "",
+            code: "timeout",
+          }),
+        4000,
+      ),
+    ),
+  ]);
   let userCount = 0;
   if (db.ok) {
     try {
-      userCount = await prisma.user.count();
+      userCount = await Promise.race([
+        prisma.user.count(),
+        new Promise<number>((_, reject) =>
+          setTimeout(() => reject(new Error("count-timeout")), 3000),
+        ),
+      ]);
     } catch {
       userCount = 0;
     }
