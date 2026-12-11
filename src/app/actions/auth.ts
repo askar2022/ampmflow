@@ -55,7 +55,12 @@ export async function loginAction(formData: FormData) {
   }
 
   if (slug) {
-    const school = await findSchoolBySlug(slug);
+    let school: Awaited<ReturnType<typeof findSchoolBySlug>> = null;
+    try {
+      school = await findSchoolBySlug(slug);
+    } catch {
+      redirect(`${fail}?error=db`);
+    }
     if (!school || result.user.schoolId !== school.id) {
       redirect(`${fail}?error=1`);
     }

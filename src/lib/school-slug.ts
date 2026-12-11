@@ -45,17 +45,12 @@ export async function ensureSchoolSlugColumn() {
 export async function findSchoolBySlug(slug: string) {
   const wanted = schoolSlugFromName(slug);
   if (!wanted) return null;
-  await ensureSchoolSlugs().catch(() => undefined);
-  try {
-    const rows = await prisma.$queryRaw<
-      Array<{ id: string; name: string; slug: string | null; logoUrl: string | null }>
-    >`
-      SELECT "id", "name", "slug", "logoUrl" FROM "School" WHERE "slug" = ${wanted}
-    `;
-    return rows[0] || null;
-  } catch {
-    return null;
-  }
+  const rows = await prisma.$queryRaw<
+    Array<{ id: string; name: string; slug: string | null; logoUrl: string | null }>
+  >`
+    SELECT "id", "name", "slug", "logoUrl" FROM "School" WHERE "slug" = ${wanted}
+  `;
+  return rows[0] || null;
 }
 
 export async function schoolSlugForId(schoolId: string) {
