@@ -24,7 +24,14 @@ export default async function RequestsPage({
     }),
   ).filter((request) => !isCompanyReport(request));
   const students = await prisma.student.findMany({
-    where: { schoolId: session.schoolId },
+    where: { schoolId: session.schoolId, active: true },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      studentId: true,
+      grade: true,
+    },
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
   });
   const routes = await prisma.busRoute.findMany({

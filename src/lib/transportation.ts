@@ -368,6 +368,7 @@ type DeskPlanSqlRow = {
 export type RosterOptions = {
   classroomId?: string;
   query?: string;
+  studentIds?: string[];
   take?: number;
   skip?: number;
 };
@@ -380,6 +381,9 @@ function rosterWhereSql(schoolId: string, options: RosterOptions = {}) {
   if (options.classroomId) {
     parts.push(Prisma.sql`s."classroomId" = ${options.classroomId}`);
   }
+  if (options.studentIds?.length) {
+    parts.push(Prisma.sql`s.id IN (${Prisma.join(options.studentIds)})`);
+  }
   const needle = options.query?.trim();
   if (needle) {
     const like = `%${needle.replace(/[%_]/g, "\\$&")}%`;
@@ -388,11 +392,25 @@ function rosterWhereSql(schoolId: string, options: RosterOptions = {}) {
         s."firstName" ILIKE ${like}
         OR s."lastName" ILIKE ${like}
         OR (s."firstName" || ' ' || s."lastName") ILIKE ${like}
+        OR s."studentId" ILIKE ${like}
         OR COALESCE(s."parentName", '') ILIKE ${like}
       )`,
     );
   }
   return Prisma.join(parts, " AND ");
+}
+
+export async function countDeskStudents(
+  schoolId: string,
+  options: RosterOptions = {},
+) {
+  const whereSql = rosterWhereSql(schoolId, options);
+  const rows = await prisma.$queryRaw<Array<{ count: number }>>`
+    SELECT COUNT(*)::int AS count
+    FROM "Student" s
+    WHERE ${whereSql}
+  `;
+  return rows[0]?.count ?? 0;
 }
 
 function deskPlan(

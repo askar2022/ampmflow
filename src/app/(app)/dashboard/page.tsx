@@ -1,8 +1,9 @@
 import { getSession } from "@/lib/auth";
 import { AIM_FLEET_LABELS, isAimSchool } from "@/lib/aim-fleet";
 import { PageBusy, isNextNavigation } from "@/components/PageBusy";
+import { todayKey } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
-import { loadDeskStudents } from "@/lib/transportation";
+import { countDeskStudents, loadDeskStudents } from "@/lib/transportation";
 import { ReceptionDesk } from "./ReceptionDesk";
 
 export const dynamic = "force-dynamic";
@@ -11,22 +12,33 @@ export const maxDuration = 60;
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ student?: string }>;
+  searchParams: Promise<{ student?: string; q?: string }>;
 }) {
   const session = await getSession();
   if (!session) return null;
-  const { student: selectedId = "" } = await searchParams;
+  const { student: selectedId = "", q = "" } = await searchParams;
+  const query = q.trim();
+  const DESK_CAP = 250;
 
   let school: { name: string } | null = null;
   let students: Awaited<ReturnType<typeof loadDeskStudents>>["students"] = [];
   let studentVanId: Record<string, string> = {};
+  let rosterTotal = 0;
+  let rosterCapped = false;
 
   try {
     school = await prisma.school.findUnique({
       where: { id: session.schoolId },
       select: { name: true },
     });
-    const desk = await loadDeskStudents(session.schoolId);
+    rosterTotal = await countDeskStudents(session.schoolId, {
+      query: query || undefined,
+    });
+    rosterCapped = !query && rosterTotal > DESK_CAP;
+    const desk = await loadDeskStudents(session.schoolId, todayKey(), {
+      query: query || undefined,
+      take: rosterCapped ? DESK_CAP : undefined,
+    });
     students = desk.students;
     studentVanId = desk.studentVanId;
   } catch (error) {
@@ -93,6 +105,9 @@ export default async function DashboardPage({
         studentVanId={studentVanId}
         busCompanyEmail={busCompanyEmail}
         initialStudentId={selectedId}
+        serverQuery={query}
+        rosterTotal={rosterTotal}
+        rosterCapped={rosterCapped}
         canPermanent={
           session.role === "ADMINISTRATOR" || session.role === "COORDINATOR"
         }

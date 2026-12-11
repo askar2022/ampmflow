@@ -1,6 +1,12 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState, useTransition } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  useTransition,
+} from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -236,6 +242,9 @@ export function ReceptionDesk({
   canSeeEmergency,
   initialStudentId = "",
   busCompanyEmail: startingBusCompanyEmail = "",
+  serverQuery = "",
+  rosterTotal,
+  rosterCapped = false,
 }: {
   students: DeskStudent[];
   buses?: string[];
@@ -248,11 +257,16 @@ export function ReceptionDesk({
   busCompanyEmail?: string;
   coordinatorEmail?: string;
   frontDeskEmail?: string;
+  serverQuery?: string;
+  rosterTotal?: number;
+  rosterCapped?: boolean;
 }) {
   const router = useRouter();
   const startingStudent = students.find((row) => row.id === initialStudentId);
   const initial = leaveContactsFromStudent(startingStudent);
-  const [query, setQuery] = useState(() => startingQuery(students, initialStudentId));
+  const [query, setQuery] = useState(
+    () => serverQuery || startingQuery(students, initialStudentId),
+  );
   const [grade, setGrade] = useState("");
   const [teacher, setTeacher] = useState("");
   const [ride, setRide] = useState("");
@@ -275,6 +289,19 @@ export function ReceptionDesk({
   const [infoTeacherEmail, setInfoTeacherEmail] = useState("");
   const [infoParentPhone, setInfoParentPhone] = useState("");
   const [openInfo, setOpenInfo] = useState(false);
+
+  useEffect(() => {
+    if (selectedId) return;
+    const next = query.trim();
+    if (next === serverQuery) return;
+    if (next.length === 1) return;
+    const handle = window.setTimeout(() => {
+      const params = new URLSearchParams();
+      if (next) params.set("q", next);
+      router.replace(params.size ? `/dashboard?${params.toString()}` : "/dashboard");
+    }, 400);
+    return () => window.clearTimeout(handle);
+  }, [query, router, selectedId, serverQuery]);
 
   const grades = useMemo(
     () =>
@@ -500,6 +527,12 @@ export function ReceptionDesk({
             </select>
           </label>
         </div>
+        {rosterCapped ? (
+          <p className="mt-3 text-sm text-muted">
+            Showing {students.length} of {rosterTotal} students. Type a name to
+            search the full roster.
+          </p>
+        ) : null}
       </section>
 
       {!selected ? (

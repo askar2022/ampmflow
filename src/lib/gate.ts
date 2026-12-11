@@ -351,7 +351,7 @@ async function loadRawStudents(schoolId: string): Promise<RawStudent[]> {
       COALESCE(a."zip", '') AS "zip"
     FROM "Student" s
     LEFT JOIN "Address" a ON a."id" = s."homeAddressId"
-    WHERE s."schoolId" = ${schoolId}
+    WHERE s."schoolId" = ${schoolId} AND s.active = true
     ORDER BY s."lastName", s."firstName"
   `;
 }

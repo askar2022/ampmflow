@@ -1,6 +1,10 @@
 import { prisma } from "./prisma";
 import { formatTime, schoolDayBounds, todayKey } from "./dates";
-import { dashboardSummary, loadStudents } from "./transportation";
+import {
+  dashboardSummary,
+  loadDeskStudents,
+  loadStudents,
+} from "./transportation";
 import { planSummary } from "./format";
 import { startOfWeek, subDays, format } from "date-fns";
 
@@ -230,25 +234,42 @@ export async function loadCompanyApprovedBuses(schoolId: string) {
 
 export async function loadChangeCheckIns(schoolId: string) {
   const day = todayKey();
-  const all = await loadStudents(schoolId);
-  const requestRows = await prisma.changeRequest.findMany({
-    where: {
-      schoolId,
-      studentId: { not: null },
-      createdAt: {
-        gte: schoolDayBounds(day).start,
-        lte: schoolDayBounds(day).end,
+  const { start, end } = schoolDayBounds(day);
+  const [requestRows, tempRows] = await Promise.all([
+    prisma.changeRequest.findMany({
+      where: {
+        schoolId,
+        studentId: { not: null },
+        createdAt: { gte: start, lte: end },
       },
-    },
-    select: { studentId: true },
-  });
-  const requestIds = new Set(
-    requestRows.map((row) => row.studentId).filter(Boolean) as string[],
+      select: { studentId: true },
+    }),
+    prisma.temporaryChange.findMany({
+      where: {
+        undone: false,
+        status: "APPROVED",
+        durationType: "TODAY",
+        startDate: day,
+        student: { schoolId, active: true },
+      },
+      select: { studentId: true },
+    }),
+  ]);
+  const studentIds = [
+    ...new Set(
+      [...requestRows, ...tempRows]
+        .map((row) => row.studentId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (!studentIds.length) return attachCheckIns(schoolId, []);
+  const { students } = await loadDeskStudents(schoolId, day, { studentIds });
+  return attachCheckIns(
+    schoolId,
+    students.filter(
+      (student) => isTodayChange(student) || studentIds.includes(student.id),
+    ),
   );
-  const students = all.filter(
-    (student) => isTodayChange(student) || requestIds.has(student.id),
-  );
-  return attachCheckIns(schoolId, students);
 }
 
 export async function leadershipStats(schoolId: string) {

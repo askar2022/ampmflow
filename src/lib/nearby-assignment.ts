@@ -1,7 +1,7 @@
 import { dateInRange, todayKey } from "./dates";
 import { prisma } from "./prisma";
 import { loadSchoolGeoPoints, milesBetween, type GeoPoint } from "./geocode";
-import { loadStudents } from "./transportation";
+import { loadDeskStudents } from "./transportation";
 import type { EffectiveStudent, PlanSnapshot, Trip } from "./types";
 
 export type NearbyAssignment = {
@@ -432,7 +432,32 @@ export async function findNearbyAssignment(args: {
   studentId: string;
   trips: Trip[];
 }): Promise<NearbyAssignment | null> {
-  const students = await loadStudents(args.schoolId);
+  const assigned = await prisma.transportationAssignment.findMany({
+    where: {
+      waitingForAssignment: false,
+      busRouteId: { not: null },
+      student: { schoolId: args.schoolId, active: true },
+    },
+    select: { studentId: true },
+  });
+  const vanRiders = await prisma.student.findMany({
+    where: {
+      schoolId: args.schoolId,
+      active: true,
+      vehicleId: { not: null },
+    },
+    select: { id: true },
+  });
+  const studentIds = [
+    ...new Set([
+      args.studentId,
+      ...assigned.map((row) => row.studentId),
+      ...vanRiders.map((row) => row.id),
+    ]),
+  ];
+  const { students } = await loadDeskStudents(args.schoolId, todayKey(), {
+    studentIds,
+  });
   const suggestions = await nearbySuggestionsForSchool({
     schoolId: args.schoolId,
     roster: students,
