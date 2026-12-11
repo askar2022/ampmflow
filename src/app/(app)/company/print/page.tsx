@@ -44,13 +44,16 @@ function PrintShell({
 }
 
 async function CompanyPrintLists({ schoolId }: { schoolId: string }) {
-  let lists: Awaited<ReturnType<typeof loadPrintDriverLists>>;
-  try {
-    lists = await loadPrintDriverLists(schoolId);
-  } catch (error) {
-    if (isNextNavigation(error)) throw error;
-    return <PageBusy title="Print list is busy" href="/company/print" />;
-  }
+  const lists = await loadPrintDriverLists(schoolId).catch((error) => {
+    console.error("Company print list load failed", error);
+    return {
+      riders: [],
+      buses: [] as string[],
+      vans: [] as Awaited<ReturnType<typeof loadPrintDriverLists>>["vans"],
+      busDrivers: {} as Record<string, string>,
+      aimSchool: false,
+    };
+  });
 
   return (
     <DriverLists

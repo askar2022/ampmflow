@@ -1,5 +1,6 @@
 import { isAimSchool } from "./aim-fleet";
 import { dateInRange, formatLongDate, schoolNow, todayKey } from "./dates";
+import { loadDeskStudentsHttp, loadSchoolNameHttp } from "./desk-http";
 import { formatAddress, planSummary } from "./format";
 import { loadVehicles } from "./gate";
 import { loadSavedOpsEmails, usableOpsEmail } from "./ops-change-emails";
@@ -176,17 +177,153 @@ export function ridershipText(list: Ridership) {
   return lines.join("\n");
 }
 
+function vanNameKey(name: string) {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/^van\s+/i, "van ")
+    .replace(/\s+/g, " ");
+}
+
+function listsFromRiders(args: {
+  schoolName?: string | null;
+  riders: DriverRider[];
+  vehicles: Array<{
+    id: string;
+    name: string;
+    vehicleType: string;
+    driverName?: string;
+  }>;
+}) {
+  const aim = isAimSchool(args.schoolName);
+  const locked = companyFleetForSchool(args.schoolName);
+  const vehicleById = new Map(
+    args.vehicles.map((vehicle) => [vehicle.id, vehicle] as const),
+  );
+  for (const rider of args.riders) {
+    const vehicle = rider.vanId ? vehicleById.get(rider.vanId) : null;
+    rider.vanKey =
+      vehicle && isVanVehicle(vehicle) ? vanNameKey(vehicle.name) : rider.vanKey;
+  }
+  const routeBuses = [
+    ...new Set(args.riders.flatMap((rider) => rider.buses)),
+  ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const busDrivers: Record<string, string> = {};
+  const dbVans = args.vehicles
+    .filter((vehicle) => isVanVehicle(vehicle))
+    .map((vehicle) => ({
+      id: vehicle.id,
+      name: /^van\s+/i.test(vehicle.name.trim())
+        ? `Van ${vehicle.name.replace(/^van\s+/i, "").trim()}`
+        : vehicle.name.trim(),
+      driverName: vehicle.driverName || "",
+    }));
+  for (const vehicle of args.vehicles) {
+    if (isVanVehicle(vehicle)) continue;
+    if (
+      vehicle.vehicleType.toUpperCase() !== "BUS" &&
+      !/^bus\b/i.test(vehicle.name)
+    ) {
+      continue;
+    }
+    const number = vehicle.name.replace(/^Bus\s+/i, "").trim();
+    if (number) busDrivers[number] = vehicle.driverName || "";
+  }
+  const vansByName = new Map<string, DriverVan>();
+  for (const van of dbVans) {
+    vansByName.set(vanNameKey(van.name), van);
+    const num = van.name.replace(/^van\s+/i, "").trim();
+    if (num) vansByName.set(vanNameKey(`Van ${num}`), van);
+  }
+  const vans: DriverVan[] = locked?.locked
+    ? locked.vans.map((slot) => {
+        const matched = vansByName.get(vanNameKey(slot.name));
+        if (matched) return { ...matched, name: slot.name };
+        return { id: slot.id, name: slot.name, driverName: "" };
+      })
+    : aim
+      ? []
+      : dbVans;
+  for (const rider of args.riders) {
+    if (!rider.vanKey) continue;
+    const matched =
+      vansByName.get(rider.vanKey) ||
+      vans.find((van) => vanNameKey(van.name) === rider.vanKey);
+    if (matched) rider.vanId = matched.id;
+  }
+  const buses = locked?.locked
+    ? [...new Set([...locked.buses, ...routeBuses])].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true }),
+      )
+    : aim
+      ? []
+      : routeBuses;
+  const fleetVehicles: DriverFleetVehicle[] = [
+    ...buses.map((number) => ({
+      id: number,
+      name: /^3rd/i.test(number) ? "3rd bus" : `Bus ${number}`,
+      driverName: busDrivers[number] || "",
+      kind: "bus" as const,
+    })),
+    ...vans.map((van) => ({ ...van, kind: "van" as const })),
+  ];
+  return {
+    riders: args.riders,
+    buses,
+    vans,
+    fleetVehicles,
+    busDrivers,
+    aimSchool: aim,
+    schoolName: args.schoolName || "",
+  };
+}
+
 /**
- * Lean Print list loader — one slim query, no full toEffective roster pass.
+ * Lean Print list loader — HTTPS first, Prisma only if that is missing.
  */
 export async function loadPrintDriverLists(schoolId: string) {
-  const day = todayKey();
-  const school = await prisma.school.findUnique({
-    where: { id: schoolId },
-    select: { name: true },
-  });
-  const aim = isAimSchool(school?.name);
+  const school =
+    (await loadSchoolNameHttp(schoolId).catch(() => null)) ||
+    (await prisma.school
+      .findUnique({
+        where: { id: schoolId },
+        select: { name: true },
+      })
+      .catch(() => null));
   const locked = companyFleetForSchool(school?.name);
+  const viaHttp = await loadDeskStudentsHttp(schoolId, { take: 1000 }).catch(
+    () => null,
+  );
+  if (viaHttp) {
+    const riders: DriverRider[] = viaHttp.students.map((row) => ({
+      id: row.id,
+      name: row.fullName,
+      studentId: row.studentId,
+      grade: row.grade || "—",
+      teacherName: row.teacherName || "—",
+      parentName: row.parentName || "—",
+      parentPhone: row.parentPhone === "—" ? "" : row.parentPhone || "",
+      parentPhone2: row.parentPhone2 || "",
+      homeAddress: row.homeAddress || "—",
+      buses: studentBusNumbers(row),
+      vanId: viaHttp.studentVanId[row.id] || null,
+      vanKey: null,
+    }));
+    return listsFromRiders({
+      schoolName: school?.name,
+      riders,
+      vehicles: locked?.locked
+        ? locked.vans.map((van) => ({
+            id: van.id,
+            name: van.name,
+            vehicleType: "VAN",
+            driverName: "",
+          }))
+        : [],
+    });
+  }
+
+  const day = todayKey();
 
   const [rows, vehicles] = await Promise.all([
     prisma.student.findMany({
@@ -242,12 +379,6 @@ export async function loadPrintDriverLists(schoolId: string) {
   const vehicleById = new Map(
     vehicles.map((vehicle) => [vehicle.id, vehicle] as const),
   );
-  const vanNameKey = (name: string) =>
-    name
-      .trim()
-      .toLowerCase()
-      .replace(/^van\s+/i, "van ")
-      .replace(/\s+/g, " ");
 
   const riders: DriverRider[] = rows.map((row) => {
     const buses = new Set<string>();
@@ -292,87 +423,11 @@ export async function loadPrintDriverLists(schoolId: string) {
     };
   });
 
-  const routeBuses = [
-    ...new Set(riders.flatMap((rider) => rider.buses)),
-  ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-
-  const busDrivers: Record<string, string> = {};
-  const dbVans = vehicles
-    .filter((vehicle) => isVanVehicle(vehicle))
-    .map((vehicle) => ({
-      id: vehicle.id,
-      name: /^van\s+/i.test(vehicle.name.trim())
-        ? `Van ${vehicle.name.replace(/^van\s+/i, "").trim()}`
-        : vehicle.name.trim(),
-      driverName: vehicle.driverName || "",
-    }));
-  for (const vehicle of vehicles) {
-    if (isVanVehicle(vehicle)) continue;
-    if (
-      vehicle.vehicleType.toUpperCase() !== "BUS" &&
-      !/^bus\b/i.test(vehicle.name)
-    ) {
-      continue;
-    }
-    const number = vehicle.name.replace(/^Bus\s+/i, "").trim();
-    if (number) busDrivers[number] = vehicle.driverName || "";
-  }
-
-  const vansByName = new Map<string, DriverVan>();
-  for (const van of dbVans) {
-    vansByName.set(vanNameKey(van.name), van);
-    const num = van.name.replace(/^van\s+/i, "").trim();
-    if (num) vansByName.set(vanNameKey(`Van ${num}`), van);
-  }
-  const vans: DriverVan[] = locked?.locked
-    ? locked.vans.map((slot) => {
-        const matched = vansByName.get(vanNameKey(slot.name));
-        if (matched) return { ...matched, name: slot.name };
-        return {
-          id: slot.id,
-          name: slot.name,
-          driverName: "",
-        };
-      })
-    : aim
-      ? []
-      : dbVans;
-
-  // Point riders at the same van id the Print buttons use.
-  for (const rider of riders) {
-    if (!rider.vanKey) continue;
-    const matched = vansByName.get(rider.vanKey) ||
-      vans.find((van) => vanNameKey(van.name) === rider.vanKey);
-    if (matched) rider.vanId = matched.id;
-  }
-
-  const buses = locked?.locked
-    ? [...new Set([...locked.buses, ...routeBuses])].sort((a, b) =>
-        a.localeCompare(b, undefined, { numeric: true }),
-      )
-    : aim
-      ? []
-      : routeBuses;
-
-  const fleetVehicles: DriverFleetVehicle[] = [
-    ...buses.map((number) => ({
-      id: number,
-      name: /^3rd/i.test(number) ? "3rd bus" : `Bus ${number}`,
-      driverName: busDrivers[number] || "",
-      kind: "bus" as const,
-    })),
-    ...vans.map((van) => ({ ...van, kind: "van" as const })),
-  ];
-
-  return {
+  return listsFromRiders({
+    schoolName: school?.name,
     riders,
-    buses,
-    vans,
-    fleetVehicles,
-    busDrivers,
-    aimSchool: aim,
-    schoolName: school?.name || "",
-  };
+    vehicles,
+  });
 }
 
 /** @deprecated Prefer loadPrintDriverLists for Print pages. */
