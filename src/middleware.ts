@@ -6,7 +6,7 @@ const secret = new TextEncoder().encode(
   process.env.SESSION_SECRET || "dev-only-change-me",
 );
 
-const PUBLIC_EXACT = ["/"];
+const PUBLIC_EXACT = ["/", "/admin"];
 const PUBLIC_PREFIX = [
   "/login",
   "/schools",
@@ -64,7 +64,7 @@ export async function middleware(request: NextRequest) {
   if (!role) {
     const url = request.nextUrl.clone();
     url.pathname = pathname.startsWith("/platform")
-      ? "/"
+      ? "/admin"
       : pathname.startsWith("/company")
         ? "/buscompany"
         : "/login";

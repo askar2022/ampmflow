@@ -13,18 +13,21 @@ export default async function ForgotPasswordPage({
     sent?: string;
     error?: string;
     company?: string;
+    admin?: string;
   }>;
 }) {
-  const { school: slug, sent, error, company } = await searchParams;
+  const { school: slug, sent, error, company, admin } = await searchParams;
   const fromCompany = company === "1";
-  const school = !fromCompany && slug ? await findSchoolBySlug(slug) : null;
+  const fromAdmin = admin === "1";
+  const school = !fromCompany && !fromAdmin && slug ? await findSchoolBySlug(slug) : null;
   const identity = school ? await getSchoolIdentityById(school.id) : null;
-  // Platform admin returns to home (/), not /login — /login can time out when the DB is slow.
   const signIn = fromCompany
     ? "/buscompany"
-    : school
-      ? schoolLoginPath(school.slug || slug || "")
-      : "/";
+    : fromAdmin
+      ? "/admin"
+      : school
+        ? schoolLoginPath(school.slug || slug || "")
+        : "/login";
 
   return (
     <LoginFrame
@@ -57,6 +60,7 @@ export default async function ForgotPasswordPage({
                 />
               ) : null}
               {fromCompany ? <input type="hidden" name="company" value="1" /> : null}
+              {fromAdmin ? <input type="hidden" name="admin" value="1" /> : null}
               <label
                 className="block text-left text-sm font-semibold text-navy"
                 htmlFor="reset-email"

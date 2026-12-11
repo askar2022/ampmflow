@@ -28,7 +28,7 @@ export async function loginAction(formData: FormData) {
   const fail = slug
     ? schoolLoginPath(slug)
     : goToSchools
-      ? "/"
+      ? "/admin"
       : companyLogin
         ? "/buscompany"
         : "/login";
@@ -70,7 +70,7 @@ export async function loginAction(formData: FormData) {
   // Fast path for normal school + bus company logins — avoid extra DB checks.
   if (goToSchools || isPlatformAdminEmail(result.user.email)) {
     if (!(await isPlatformAdmin(result.user))) {
-      redirect(goToSchools ? "/?error=admin" : `${fail}?error=1`);
+      redirect(goToSchools ? "/admin?error=admin" : `${fail}?error=1`);
     }
     await createSession(result.user, { remember });
     redirect("/platform");
@@ -91,11 +91,14 @@ export async function logoutAction(formData: FormData) {
 export async function requestPasswordReset(formData: FormData) {
   const slug = String(formData.get("schoolSlug") || "").trim();
   const company = String(formData.get("company") || "") === "1";
+  const admin = String(formData.get("admin") || "") === "1";
   const back = slug
     ? `/login/forgot?school=${encodeURIComponent(slug)}`
     : company
       ? "/login/forgot?company=1"
-      : "/login/forgot";
+      : admin
+        ? "/login/forgot?admin=1"
+        : "/login/forgot";
   try {
     const result = await sendPasswordResetEmail(
       String(formData.get("email") || ""),

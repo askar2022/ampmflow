@@ -2,13 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession, homePath, isPlatformAdmin } from "@/lib/auth";
 import { APP_NAME, APP_SUBTITLE } from "@/lib/school";
-import { AddSchoolSignIn } from "@/components/landing/AddSchoolSignIn";
 
-export default async function Home({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string }>;
-}) {
+export default async function Home() {
   const session = await getSession();
   if (session) {
     if (session.role === "ADMINISTRATOR" && (await isPlatformAdmin(session))) {
@@ -16,7 +11,6 @@ export default async function Home({
     }
     redirect(homePath(session.role));
   }
-  const { error } = await searchParams;
 
   return (
     <div className="min-h-dvh bg-[#f3f4f6] px-3 py-4 sm:px-4 sm:py-8">
@@ -29,11 +23,21 @@ export default async function Home({
           />
         </div>
 
-        <div className="mx-auto mt-6 max-w-3xl text-center">
-          <h1 className="text-[26px] font-semibold leading-none tracking-tight text-navy sm:text-[32px]">
-            {APP_NAME}
-          </h1>
-          <p className="mt-2 text-sm font-medium text-[#4b5563]">{APP_SUBTITLE}</p>
+        <div className="mx-auto mt-6 max-w-3xl">
+          <div className="flex items-center justify-center gap-3">
+            <h1 className="text-[26px] font-semibold leading-none tracking-tight text-navy sm:text-[32px]">
+              {APP_NAME}
+            </h1>
+            <Link
+              href="/admin"
+              className="rounded-full border border-navy/20 bg-white px-3 py-1 text-xs font-semibold text-navy hover:bg-navy hover:text-white"
+            >
+              Admin
+            </Link>
+          </div>
+          <p className="mt-2 text-center text-sm font-medium text-[#4b5563]">
+            {APP_SUBTITLE}
+          </p>
         </div>
 
         <div className="mx-auto mt-6 grid max-w-3xl gap-4 sm:grid-cols-2">
@@ -79,28 +83,6 @@ export default async function Home({
             </Link>
           </section>
         </div>
-
-        <section className="mx-auto mt-4 max-w-3xl rounded-[20px] border border-[#e8e8ea] bg-white p-6 shadow-[0_16px_48px_rgba(15,23,42,0.08)]">
-          <h2 className="text-lg font-semibold text-navy">
-            AMPM Flow administrator
-          </h2>
-          <p className="mt-2 text-sm leading-6 text-[#4b5563]">
-            Sign in here. Schools cannot add themselves.
-          </p>
-          <AddSchoolSignIn
-            error={
-              error === "pending"
-                ? "This account is waiting for approval."
-                : error === "admin"
-                  ? "This sign-in is only for the AMPM Flow administrator."
-                  : error === "db"
-                    ? "Database is busy or unreachable. Open Supabase and confirm the project is not paused, wait one minute, then try again."
-                    : error === "1"
-                      ? "That email or password is not recognized."
-                      : undefined
-            }
-          />
-        </section>
       </div>
     </div>
   );

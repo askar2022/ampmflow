@@ -48,7 +48,7 @@ export function AddSchoolSignIn({ error }: { error?: string }) {
       </button>
       <p className="text-center text-sm">
         <Link
-          href="/login/forgot"
+          href="/login/forgot?admin=1"
           className="font-semibold text-navy underline-offset-2 hover:underline"
         >
           Forgot password?

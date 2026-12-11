@@ -26,16 +26,18 @@ export default async function ResetPasswordPage({
   const identity = school ? await getSchoolIdentityById(school.id) : null;
   const signIn = fromCompany
     ? "/buscompany"
-    : school
-      ? schoolLoginPath(school.slug || slug || "")
-      : "/login";
+    : platform
+      ? "/admin"
+      : school
+        ? schoolLoginPath(school.slug || slug || "")
+        : "/login";
   const expired = !payload || error === "expired";
 
   return (
     <LoginFrame
       schoolName={platform || fromCompany ? null : identity?.name || school?.name}
       logoUrl={platform || fromCompany ? null : identity?.logoUrl}
-      homeHref={platform ? "/" : signIn}
+      homeHref={platform ? "/admin" : signIn}
     >
       <div className="text-left">
         <h2 className="text-lg font-semibold text-navy short-h:text-base">
@@ -50,9 +52,11 @@ export default async function ResetPasswordPage({
               href={
                 fromCompany
                   ? "/login/forgot?company=1"
-                  : platform || !slug
-                    ? "/login/forgot"
-                    : `/login/forgot?school=${encodeURIComponent(slug)}`
+                  : platform
+                    ? "/login/forgot?admin=1"
+                    : !slug
+                      ? "/login/forgot"
+                      : `/login/forgot?school=${encodeURIComponent(slug)}`
               }
               className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-[8px] bg-navy px-4 py-2.5 text-[16px] font-semibold text-white"
             >
