@@ -1,12 +1,16 @@
 import { isAimSchool } from "./aim-fleet";
 import { dateInRange, formatLongDate, schoolNow, todayKey } from "./dates";
-import { loadDeskStudentsHttp, loadSchoolNameHttp } from "./desk-http";
+import {
+  loadDeskStudentsHttp,
+  loadSchoolNameHttp,
+  loadVehiclesHttp,
+} from "./desk-http";
 import { formatAddress, planSummary } from "./format";
 import { loadVehicles } from "./gate";
 import { loadSavedOpsEmails, usableOpsEmail } from "./ops-change-emails";
-import { prisma } from "./prisma";
+import { isDatabaseConfigured, prisma } from "./prisma";
 import { groupByBus, stamp } from "./reports";
-import { companyFleetForSchool } from "./school-fleet";
+import { companyFleetForSchool, vanNameKey } from "./school-fleet";
 import { loadStudents } from "./transportation";
 import type { EffectiveStudent } from "./types";
 
@@ -177,14 +181,6 @@ export function ridershipText(list: Ridership) {
   return lines.join("\n");
 }
 
-function vanNameKey(name: string) {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/^van\s+/i, "van ")
-    .replace(/\s+/g, " ");
-}
-
 function listsFromRiders(args: {
   schoolName?: string | null;
   riders: DriverRider[];
@@ -284,34 +280,69 @@ function listsFromRiders(args: {
 export async function loadPrintDriverLists(schoolId: string) {
   const school =
     (await loadSchoolNameHttp(schoolId).catch(() => null)) ||
-    (await prisma.school
-      .findUnique({
-        where: { id: schoolId },
-        select: { name: true },
-      })
-      .catch(() => null));
+    (isDatabaseConfigured()
+      ? await prisma.school
+          .findUnique({
+            where: { id: schoolId },
+            select: { name: true },
+          })
+          .catch(() => null)
+      : null);
   const locked = companyFleetForSchool(school?.name);
   const viaHttp = await loadDeskStudentsHttp(schoolId, { take: 1000 }).catch(
     () => null,
   );
   if (viaHttp) {
-    const riders: DriverRider[] = viaHttp.students.map((row) => ({
-      id: row.id,
-      name: row.fullName,
-      studentId: row.studentId,
-      grade: row.grade || "—",
-      teacherName: row.teacherName || "—",
-      parentName: row.parentName || "—",
-      parentPhone: row.parentPhone === "—" ? "" : row.parentPhone || "",
-      parentPhone2: row.parentPhone2 || "",
-      homeAddress: row.homeAddress || "—",
-      buses: studentBusNumbers(row),
-      vanId: viaHttp.studentVanId[row.id] || null,
-      vanKey: null,
-    }));
+    const vehicles =
+      (await loadVehiclesHttp(schoolId).catch(() => null)) || [];
+    const riders: DriverRider[] = viaHttp.students.map((row) => {
+      const vanId = viaHttp.studentVanId[row.id] || null;
+      const vehicle = vanId
+        ? vehicles.find((item) => item.id === vanId)
+        : undefined;
+      const noteVan =
+        row.am.notes?.match(/Van\s+[A-Za-z0-9-]+/i)?.[0] ||
+        row.pm.notes?.match(/Van\s+[A-Za-z0-9-]+/i)?.[0] ||
+        "";
+      return {
+        id: row.id,
+        name: row.fullName,
+        studentId: row.studentId,
+        grade: row.grade || "—",
+        teacherName: row.teacherName || "—",
+        parentName: row.parentName || "—",
+        parentPhone: row.parentPhone === "—" ? "" : row.parentPhone || "",
+        parentPhone2: row.parentPhone2 || "",
+        homeAddress: row.homeAddress || "—",
+        buses: studentBusNumbers(row),
+        vanId,
+        vanKey: vehicle
+          ? vanNameKey(vehicle.name)
+          : noteVan
+            ? vanNameKey(noteVan)
+            : null,
+      };
+    });
     return listsFromRiders({
       schoolName: school?.name,
       riders,
+      vehicles: vehicles.length
+        ? vehicles
+        : locked?.locked
+          ? locked.vans.map((van) => ({
+              id: van.id,
+              name: van.name,
+              vehicleType: "VAN",
+              driverName: "",
+            }))
+          : [],
+    });
+  }
+
+  if (!isDatabaseConfigured()) {
+    return listsFromRiders({
+      schoolName: school?.name,
+      riders: [],
       vehicles: locked?.locked
         ? locked.vans.map((van) => ({
             id: van.id,

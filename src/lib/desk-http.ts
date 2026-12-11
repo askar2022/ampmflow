@@ -395,6 +395,36 @@ export async function loadRosterListHttp(
   };
 }
 
+export async function loadVehiclesHttp(schoolId: string) {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const selects = [
+    "id, name, vehicleType, driverName, driverPhone",
+    "id, name, vehicleType, driverName",
+    "id, name, vehicleType",
+    "id, name",
+  ];
+  for (const columns of selects) {
+    const { data, error } = await db
+      .from("TransportVehicle")
+      .select(columns)
+      .eq("schoolId", schoolId)
+      .order("name", { ascending: true });
+    if (error) {
+      console.error("Supabase vehicles failed", error.message);
+      continue;
+    }
+    return ((data || []) as unknown as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id || ""),
+      name: String(row.name || ""),
+      vehicleType: String(row.vehicleType || "VAN"),
+      driverName: String(row.driverName || ""),
+      driverPhone: String(row.driverPhone || ""),
+    }));
+  }
+  return null;
+}
+
 export async function loadSchoolNameHttp(schoolId: string) {
   const sb = supabaseAdmin();
   if (!sb) return null;

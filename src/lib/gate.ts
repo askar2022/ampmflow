@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
-import { prisma } from "./prisma";
+import { loadVehiclesHttp } from "./desk-http";
+import { isDatabaseConfigured, prisma } from "./prisma";
 import { formatTime, todayKey } from "./dates";
 import type { SessionUser } from "./types";
 
@@ -500,6 +501,9 @@ type FamilyRow = {
 };
 
 export async function loadVehicles(schoolId: string): Promise<VehicleRow[]> {
+  const viaHttp = await loadVehiclesHttp(schoolId).catch(() => null);
+  if (viaHttp) return viaHttp;
+  if (!isDatabaseConfigured()) return [];
   try {
     return await prisma.$queryRaw<VehicleRow[]>`
       SELECT "id", "name", "vehicleType", "driverName", "driverPhone"

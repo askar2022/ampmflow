@@ -70,6 +70,24 @@ export function companyFleetForSchool(
   return null;
 }
 
+export function vanNameKey(name: string) {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/^van\s+/i, "van ")
+    .replace(/\s+/g, " ");
+}
+
+/** Map a real TransportVehicle row onto the locked Van 1–9 slot id. */
+export function fleetVanSlotId(
+  vehicleName: string,
+  fleet: CompanyFleet | null,
+) {
+  if (!fleet?.vans.length) return "";
+  const key = vanNameKey(vehicleName);
+  return fleet.vans.find((van) => vanNameKey(van.name) === key)?.id || "";
+}
+
 /** Normalize typed van input to "Van N". Rejects empty / Van 0. */
 export function normalizeVanLabel(raw: string) {
   const trimmed = raw.trim();

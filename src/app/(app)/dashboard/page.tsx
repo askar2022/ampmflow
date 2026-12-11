@@ -4,8 +4,12 @@ import { todayKey } from "@/lib/dates";
 import {
   loadBusCompanyEmailHttp,
   loadSchoolNameHttp,
+  loadVehiclesHttp,
 } from "@/lib/desk-http";
-import { companyFleetForSchool } from "@/lib/school-fleet";
+import {
+  companyFleetForSchool,
+  fleetVanSlotId,
+} from "@/lib/school-fleet";
 import { loadDeskStudents } from "@/lib/transportation";
 import { ReceptionDesk } from "./ReceptionDesk";
 
@@ -75,6 +79,20 @@ export default async function DashboardPage({
       ? []
       : fleet.vans
     : [];
+  if (fleet?.locked && vans.length && Object.keys(studentVanId).length) {
+    const vehicles =
+      (await loadVehiclesHttp(session.schoolId).catch(() => null)) || [];
+    if (vehicles.length) {
+      const byId = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]));
+      const remapped: Record<string, string> = {};
+      for (const [studentId, vehicleId] of Object.entries(studentVanId)) {
+        const vehicle = byId.get(vehicleId);
+        remapped[studentId] =
+          (vehicle ? fleetVanSlotId(vehicle.name, fleet) : "") || vehicleId;
+      }
+      studentVanId = remapped;
+    }
+  }
 
   return (
     <div>
