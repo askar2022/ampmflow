@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Eye } from "lucide-react";
+import { CircleCheck, ClipboardList, Clock, Eye } from "lucide-react";
 import { ChangeRideAssign } from "@/app/(app)/changes/ChangeRideAssign";
 import { confirmDiscontinueTransportation } from "@/app/actions/reception";
 import type { CompanySchool } from "@/lib/company-access";
@@ -154,7 +154,13 @@ function ViewRequestButton({
   );
 }
 
-function ConfirmRemovalButton({ row }: { row: CompanyRequest }) {
+function ConfirmRemovalButton({
+  row,
+  onCompleted,
+}: {
+  row: CompanyRequest;
+  onCompleted?: () => void;
+}) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const [done, setDone] = useState(row.changed);
@@ -183,6 +189,7 @@ function ConfirmRemovalButton({ row }: { row: CompanyRequest }) {
               return;
             }
             setDone(true);
+            onCompleted?.();
           });
         }}
         className={`${ACTION_BTN} bg-amber-500 text-white disabled:opacity-60`}
@@ -197,14 +204,18 @@ function ConfirmRemovalButton({ row }: { row: CompanyRequest }) {
 function RequestActions({
   row,
   desk,
+  onCompleted,
 }: {
   row: CompanyRequest;
   desk: CompanyDesk;
+  onCompleted?: () => void;
 }) {
   return (
     <div className="flex w-full flex-col gap-2 md:max-w-[13.5rem]">
       <ViewRequestButton studentName={row.name} email={row.email} />
-      {row.removal ? <ConfirmRemovalButton row={row} /> : null}
+      {row.removal ? (
+        <ConfirmRemovalButton row={row} onCompleted={onCompleted} />
+      ) : null}
       {row.removal ? null : (
       <ChangeRideAssign
         requestId={row.id}
@@ -229,6 +240,7 @@ function RequestActions({
         frontDeskEmail={row.notifyEmails?.frontDeskEmail}
         parentPhone2={row.notifyEmails?.parentPhone2}
         nearbyEnabled
+        onCompleted={onCompleted}
       />
       )}
     </div>
@@ -257,6 +269,16 @@ export function CompanyBoard({
   desks: CompanyDesk[];
 }) {
   const [selectedId, setSelectedId] = useState(schoolId);
+  const [filter, setFilter] = useState<"all" | "waiting" | "completed">("all");
+  const [completedKeys, setCompletedKeys] = useState<Set<string>>(
+    () =>
+      new Set(
+        desks
+          .flatMap((item) => item.rows)
+          .filter((row) => row.changed)
+          .map((row) => row.id || `${row.studentId}-${row.requestDate}`),
+      ),
+  );
   const desk =
     desks.find((item) => item.schoolId === selectedId) || desks[0];
   if (!desk) return null;
@@ -266,8 +288,51 @@ export function CompanyBoard({
     window.location.assign(`/company?school=${id}`);
   }
 
-  const openCount = desk.rows.filter((row) => !row.changed).length;
-  const completedCount = desk.rows.length - openCount;
+  function rowKey(row: CompanyRequest) {
+    return row.id || `${row.studentId}-${row.requestDate}`;
+  }
+
+  function isCompleted(row: CompanyRequest) {
+    return row.changed || completedKeys.has(rowKey(row));
+  }
+
+  const waitingCount = desk.rows.filter((row) => !isCompleted(row)).length;
+  const completedCount = desk.rows.length - waitingCount;
+  const visibleRows = desk.rows.filter((row) => {
+    if (filter === "waiting") return !isCompleted(row);
+    if (filter === "completed") return isCompleted(row);
+    return true;
+  });
+
+  const cards = [
+    {
+      key: "all" as const,
+      label: "Total Requests",
+      value: desk.rows.length,
+      icon: ClipboardList,
+      wrap: "border-blue/20 bg-[#eef6ff]",
+      iconWrap: "bg-blue text-white",
+      number: "text-blue",
+    },
+    {
+      key: "waiting" as const,
+      label: "Waiting for Update",
+      value: waitingCount,
+      icon: Clock,
+      wrap: "border-amber-200 bg-amber-50",
+      iconWrap: "bg-amber-100 text-amber-600",
+      number: "text-amber-700",
+    },
+    {
+      key: "completed" as const,
+      label: "Completed Requests",
+      value: completedCount,
+      icon: CircleCheck,
+      wrap: "border-emerald-200 bg-emerald-50",
+      iconWrap: "bg-emerald-100 text-emerald-600",
+      number: "text-emerald-700",
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -296,24 +361,36 @@ export function CompanyBoard({
             ))}
           </select>
         </label>
-        {desk.rows.length ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm font-semibold">
-            <span className="text-navy">
-              {desk.rows.length} request{desk.rows.length === 1 ? "" : "s"}
-            </span>
-            <span className="rounded-full bg-[#fff3c4] px-2.5 py-0.5 text-[#8a5a00]">
-              {openCount} pending
-            </span>
-            <span className="rounded-full bg-[#d9f3e6] px-2.5 py-0.5 text-green">
-              {completedCount} completed
-            </span>
-            <span className="text-muted">at {desk.schoolName}</span>
-          </div>
-        ) : (
-          <p className="mt-3 text-sm font-semibold text-navy">
-            No requests yet at {desk.schoolName}
-          </p>
-        )}
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {cards.map((card) => {
+            const Icon = card.icon;
+            const active = filter === card.key;
+            return (
+              <button
+                key={card.key}
+                type="button"
+                onClick={() => setFilter(card.key)}
+                className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left transition ${card.wrap} ${
+                  active ? "ring-2 ring-navy/25" : ""
+                }`}
+              >
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${card.iconWrap}`}
+                >
+                  <Icon className="h-5 w-5" strokeWidth={2.2} />
+                </div>
+                <div>
+                  <div className={`font-serif text-3xl leading-none ${card.number}`}>
+                    {card.value}
+                  </div>
+                  <div className={`mt-1 text-sm font-semibold ${card.number}`}>
+                    {card.label}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {desk.rows.length ? (
@@ -324,7 +401,7 @@ export function CompanyBoard({
             <div className="px-4 py-3">Submitted</div>
             <div className="px-4 py-3">Action</div>
           </div>
-          {desk.rows.map((row) => {
+          {visibleRows.map((row) => {
             const title = requestTitleFor(row);
             const details = requestDetailLines(row);
             return (
@@ -356,11 +433,30 @@ export function CompanyBoard({
                   {row.requestDate || "—"}
                 </div>
                 <div className="md:px-4 md:py-1">
-                  <RequestActions row={row} desk={desk} />
+                  <RequestActions
+                    row={row}
+                    desk={desk}
+                    onCompleted={() =>
+                      setCompletedKeys((current) => {
+                        const next = new Set(current);
+                        next.add(rowKey(row));
+                        return next;
+                      })
+                    }
+                  />
                 </div>
               </div>
             );
           })}
+          {!visibleRows.length ? (
+            <div className="border-t border-line px-4 py-6 text-sm text-muted">
+              {filter === "waiting"
+                ? "No requests are waiting for an update."
+                : filter === "completed"
+                  ? "No completed requests yet."
+                  : `When ${desk.schoolName} sends a route, daycare, or new address request, it stays on this list permanently — newest on top.`}
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="rounded-2xl border border-line bg-card px-4 py-6 text-sm text-muted">

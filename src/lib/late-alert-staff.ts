@@ -1,24 +1,5 @@
-import { isDatabaseConfigured, prisma } from "./prisma";
 import { parentSmsNumbers } from "./sms";
 import { supabaseAdmin } from "./supabase-admin";
-
-let staffColumnsReady: Promise<void> | null = null;
-
-async function ensureLateAlertStaffColumns() {
-  if (!staffColumnsReady) {
-    staffColumnsReady = Promise.all([
-      prisma.$executeRawUnsafe(
-        `ALTER TABLE "SchoolSettings" ADD COLUMN IF NOT EXISTS "lateAlertStaffPhone1" TEXT NOT NULL DEFAULT ''`,
-      ),
-      prisma.$executeRawUnsafe(
-        `ALTER TABLE "SchoolSettings" ADD COLUMN IF NOT EXISTS "lateAlertStaffPhone2" TEXT NOT NULL DEFAULT ''`,
-      ),
-    ])
-      .then(() => undefined)
-      .catch(() => undefined);
-  }
-  await staffColumnsReady;
-}
 
 export type LateAlertStaffPhones = {
   phone1: string;
@@ -28,42 +9,28 @@ export type LateAlertStaffPhones = {
 export async function loadLateAlertStaffPhones(
   schoolId: string,
 ): Promise<LateAlertStaffPhones> {
+  const empty = { phone1: "", phone2: "" };
   const db = supabaseAdmin();
-  if (db) {
-    const { data } = await db
-      .from("SchoolSettings")
-      .select("lateAlertStaffPhone1, lateAlertStaffPhone2")
-      .eq("schoolId", schoolId)
-      .maybeSingle();
-    return {
-      phone1: String(data?.lateAlertStaffPhone1 || ""),
-      phone2: String(data?.lateAlertStaffPhone2 || ""),
-    };
+  if (!db) return empty;
+  const { data, error } = await db
+    .from("SchoolSettings")
+    .select("lateAlertStaffPhone1, lateAlertStaffPhone2")
+    .eq("schoolId", schoolId)
+    .maybeSingle();
+  if (error) {
+    console.error("Supabase late-alert staff phones failed", error.message);
+    return empty;
   }
-  if (!isDatabaseConfigured()) return { phone1: "", phone2: "" };
-  await ensureLateAlertStaffColumns();
-  try {
-    const rows = await prisma.$queryRaw<
-      Array<{ lateAlertStaffPhone1: string; lateAlertStaffPhone2: string }>
-    >`
-      SELECT "lateAlertStaffPhone1", "lateAlertStaffPhone2"
-      FROM "SchoolSettings"
-      WHERE "schoolId" = ${schoolId}
-    `;
-    return {
-      phone1: rows[0]?.lateAlertStaffPhone1 || "",
-      phone2: rows[0]?.lateAlertStaffPhone2 || "",
-    };
-  } catch {
-    return { phone1: "", phone2: "" };
-  }
+  return {
+    phone1: String(data?.lateAlertStaffPhone1 || ""),
+    phone2: String(data?.lateAlertStaffPhone2 || ""),
+  };
 }
 
 export async function saveLateAlertStaffPhones(
   schoolId: string,
   phones: LateAlertStaffPhones,
 ) {
-  await ensureLateAlertStaffColumns();
   const phone1 = phones.phone1.trim();
   const phone2 = phones.phone2.trim();
   if (phone1 && !parentSmsNumbers(phone1).length) {
@@ -73,23 +40,35 @@ export async function saveLateAlertStaffPhones(
     return { ok: false as const, error: "Staff phone 2 is not a valid mobile number." };
   }
 
-  const existing = await prisma.schoolSettings.findUnique({
-    where: { schoolId },
-    select: { id: true },
-  });
-  if (!existing) {
-    await prisma.schoolSettings.create({
-      data: { schoolId },
-    });
+  const db = supabaseAdmin();
+  if (!db) {
+    return {
+      ok: false as const,
+      error: "Could not save staff phones. The HTTPS database is not connected.",
+    };
   }
 
-  await prisma.$executeRaw`
-    UPDATE "SchoolSettings"
-    SET
-      "lateAlertStaffPhone1" = ${phone1},
-      "lateAlertStaffPhone2" = ${phone2}
-    WHERE "schoolId" = ${schoolId}
-  `;
+  const { data: existing } = await db
+    .from("SchoolSettings")
+    .select("id")
+    .eq("schoolId", schoolId)
+    .maybeSingle();
+
+  const payload = {
+    lateAlertStaffPhone1: phone1,
+    lateAlertStaffPhone2: phone2,
+  };
+  const result = existing?.id
+    ? await db.from("SchoolSettings").update(payload).eq("schoolId", schoolId)
+    : await db.from("SchoolSettings").insert({ schoolId, ...payload });
+
+  if (result.error) {
+    console.error("Supabase late-alert staff save failed", result.error.message);
+    return {
+      ok: false as const,
+      error: "Could not save staff phones right now.",
+    };
+  }
 
   return {
     ok: true as const,

@@ -7,6 +7,7 @@ import { loadLateAlertStaffPhones } from "@/lib/late-alert-staff";
 import { LateAlertBoard } from "./LateAlertBoard";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 export default async function CompanyLateAlertPage({
   searchParams,

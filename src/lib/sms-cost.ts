@@ -1,4 +1,4 @@
-import { prisma } from "./prisma";
+import { supabaseAdmin } from "./supabase-admin";
 
 /** Charged to the bus company for each late-alert parent text. */
 export const SMS_COST_CENTS = 8;
@@ -111,16 +111,25 @@ export async function loadCompanySmsCostReport(args: {
   const since = new Date(`${monthKey}T00:00:00.000-06:00`);
   since.setUTCDate(since.getUTCDate() - 2);
 
-  const logs = await prisma.auditLog.findMany({
-    where: {
-      action: "LATE_BUS_ALERT",
-      actorId: args.actorId,
-      createdAt: { gte: since },
-    },
-    select: { createdAt: true, newPlan: true, schoolId: true },
-    orderBy: { createdAt: "desc" },
-    take: 2000,
-  });
+  const db = supabaseAdmin();
+  if (!db) return empty;
+  const { data, error } = await db
+    .from("AuditLog")
+    .select("createdAt, newPlan, schoolId")
+    .eq("action", "LATE_BUS_ALERT")
+    .eq("actorId", args.actorId)
+    .gte("createdAt", since.toISOString())
+    .order("createdAt", { ascending: false })
+    .limit(2000);
+  if (error) {
+    console.error("Supabase SMS cost report failed", error.message);
+    return empty;
+  }
+  const logs = (data || []) as Array<{
+    createdAt: string;
+    newPlan: string;
+    schoolId: string;
+  }>;
 
   const wanted = args.schoolId
     ? new Set([args.schoolId])
@@ -133,7 +142,7 @@ export async function loadCompanySmsCostReport(args: {
     const schoolId = parsed.schoolId || log.schoolId;
     if (!wanted.has(schoolId)) continue;
 
-    const dayKey = chicagoDateKey(log.createdAt);
+    const dayKey = chicagoDateKey(new Date(log.createdAt));
     if (dayKey < monthKey) continue;
 
     const ride =

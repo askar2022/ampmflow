@@ -172,7 +172,7 @@ export async function loadCompanySchools(user: SessionUser) {
     return null;
   });
   if (viaHttp) return viaHttp;
-  if (!isDatabaseConfigured()) return [];
+  if (supabaseAdmin() || !isDatabaseConfigured()) return [];
 
   // Prefer linked schools first — skip the heavy pending-request scan when linked.
   const emailMatches = await loadSchoolsByCompanyEmail(user.email);

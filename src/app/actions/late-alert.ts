@@ -119,8 +119,13 @@ export async function listLateRides(schoolId: string) {
   if (!(await canCompanyAccessSchool(user, schoolId))) {
     return { ok: false as const, error: "That school is not on your list." };
   }
-  const rides = await loadLateRides(schoolId);
-  return { ok: true as const, rides };
+  try {
+    const rides = await loadLateRides(schoolId);
+    return { ok: true as const, rides };
+  } catch (error) {
+    console.error("listLateRides failed", error);
+    return { ok: false as const, error: "Could not load buses and vans." };
+  }
 }
 
 export async function loadSmsCostPopup(schoolId?: string) {

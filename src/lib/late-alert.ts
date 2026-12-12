@@ -1,10 +1,8 @@
 import { AIM_FLEET_LABELS, isAimSchool } from "./aim-fleet";
-import { loadSchoolNameHttp, loadVehiclesHttp } from "./desk-http";
-import { loadVehicles } from "./gate";
-import { isDatabaseConfigured, prisma } from "./prisma";
+import { loadDeskStudentsHttp, loadSchoolNameHttp, loadVehiclesHttp } from "./desk-http";
 import { companyFleetForSchool } from "./school-fleet";
+import { supabaseAdmin } from "./supabase-admin";
 import { parentSmsNumbers } from "./sms";
-import { loadDeskStudents } from "./transportation";
 import type { PlanSnapshot, Trip } from "./types";
 
 export type LateRide = {
@@ -112,29 +110,35 @@ export function lateAlertSms(args: {
   return `${english}\n${somali}`;
 }
 
+async function loadBusNumbersHttp(schoolId: string) {
+  const db = supabaseAdmin();
+  if (!db) return [] as string[];
+  const { data, error } = await db
+    .from("BusRoute")
+    .select("number")
+    .eq("schoolId", schoolId);
+  if (error) {
+    console.error("Supabase late-alert routes failed", error.message);
+    return [];
+  }
+  return [...new Set((data || []).map((row) => String(row.number || "")).filter(Boolean))];
+}
+
 export async function loadLateRides(schoolId: string): Promise<LateRide[]> {
-  const school =
-    (await loadSchoolNameHttp(schoolId).catch(() => null)) ||
-    (isDatabaseConfigured()
-      ? await prisma.school.findUnique({
-          where: { id: schoolId },
-          select: { name: true },
-        })
-      : null);
+  const school = await loadSchoolNameHttp(schoolId).catch(() => null);
   if (!school?.name) return [];
 
-  // Known fleets — no full roster scan on Late Bus Alert open.
-  if (isAimSchool(school?.name)) {
+  if (isAimSchool(school.name)) {
     return aimLateRidesOnly();
   }
-  const locked = companyFleetForSchool(school?.name);
+  const locked = companyFleetForSchool(school.name);
   if (locked?.locked) {
     const busRides: LateRide[] = locked.buses.map((number) => {
       const label = /^3rd/i.test(number) ? "3rd bus" : busLabel(number);
       return {
         key: `bus:${label.toLowerCase()}`,
         label,
-        kind: "bus",
+        kind: "bus" as const,
         fill: number,
       };
     });
@@ -157,27 +161,21 @@ export async function loadLateRides(schoolId: string): Promise<LateRide[]> {
   }
 
   const [vehicles, routes] = await Promise.all([
-    loadVehicles(schoolId).catch(() => []),
-    isDatabaseConfigured()
-      ? prisma.busRoute.findMany({
-          where: { schoolId },
-          select: { number: true },
-          orderBy: { number: "asc" },
-        })
-      : Promise.resolve([] as Array<{ number: string }>),
+    loadVehiclesHttp(schoolId).catch(() => []),
+    loadBusNumbersHttp(schoolId),
   ]);
 
   const rides = new Map<string, LateRide>();
-  for (const route of routes) {
-    const label = busLabel(route.number);
+  for (const number of routes) {
+    const label = busLabel(number);
     rides.set(`bus:${label.toLowerCase()}`, {
       key: `bus:${label.toLowerCase()}`,
       label,
       kind: "bus",
-      fill: route.number,
+      fill: number,
     });
   }
-  for (const vehicle of vehicles) {
+  for (const vehicle of vehicles || []) {
     if (
       vehicle.vehicleType.toUpperCase() === "VAN" ||
       /van/i.test(vehicle.name)
@@ -218,14 +216,11 @@ export async function loadLateAlertRecipients(args: {
   }
 
   const [desk, rides, vehicles] = await Promise.all([
-    loadDeskStudents(args.schoolId, undefined, { take: 1000 }).catch(() => ({
-      students: [],
-      studentVanId: {} as Record<string, string>,
-    })),
+    loadDeskStudentsHttp(args.schoolId, { take: 1000 }).catch(() => null),
     loadLateRides(args.schoolId).catch(() => [] as LateRide[]),
     loadVehiclesHttp(args.schoolId).catch(() => null),
   ]);
-  const students = desk.students;
+  const students = desk?.students || [];
   const ride = rides.find((item) => item.key === args.rideKey) || null;
   if (!ride) {
     return { ride: null, recipients: [] as LateAlertRecipient[] };
@@ -235,7 +230,7 @@ export async function loadLateAlertRecipients(args: {
     (vehicles || []).map((row) => [row.id, row.name] as const),
   );
   const vehicleName = new Map(
-    Object.entries(desk.studentVanId).map(([id, vanId]) => [
+    Object.entries(desk?.studentVanId || {}).map(([id, vanId]) => [
       id,
       vehicleById.get(vanId) || "",
     ]),

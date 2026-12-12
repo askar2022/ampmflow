@@ -149,6 +149,7 @@ export function ChangeRideAssign({
   coordinatorEmail = "",
   frontDeskEmail = "",
   nearbyEnabled = false,
+  onCompleted,
 }: {
   requestId?: string;
   studentId: string;
@@ -172,6 +173,7 @@ export function ChangeRideAssign({
   coordinatorEmail?: string;
   frontDeskEmail?: string;
   nearbyEnabled?: boolean;
+  onCompleted?: () => void;
 }) {
   const router = useRouter();
   const isDaycareRequest = Boolean(
@@ -371,6 +373,7 @@ export function ChangeRideAssign({
         return;
       }
       setDone(true);
+      onCompleted?.();
       setReview(true);
       setDraft({
         assigned: result.assigned,
