@@ -764,7 +764,8 @@ export function ChangeRideAssign({
                           <p className="mt-1 text-sm text-navy">
                             {nearby.ride}
                             {nearby.miles != null
-                              ? ` · ${nearby.miles.toFixed(1)} mi`}
+                              ? ` · ${nearby.miles.toFixed(1)} mi`
+                              : ""}
                           </p>
                           <p className="mt-1 text-xs text-muted">
                             {nearby.address}
