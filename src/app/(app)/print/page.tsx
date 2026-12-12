@@ -1,53 +1,98 @@
-import { Suspense } from "react";
 import { getSession } from "@/lib/auth";
-import { loadPrintDriverLists } from "@/lib/ridership";
-import { DriverLists } from "./DriverLists";
+import { todayKey } from "@/lib/dates";
+import {
+  loadVehicleRosterDetailHttp,
+  loadVehicleRosterOverviewHttp,
+  loadAllVehicleRosterDetailsHttp,
+  parseVehicleKey,
+  type VehicleRosterCard,
+} from "@/lib/vehicle-rosters";
+import { VehicleRosters } from "./VehicleRosters";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
-async function SchoolPrintLists({ schoolId }: { schoolId: string }) {
-  const lists = await loadPrintDriverLists(schoolId).catch((error) => {
-    console.error("Print list load failed", error);
-    return {
-      riders: [],
-      buses: [] as string[],
-      vans: [] as Awaited<ReturnType<typeof loadPrintDriverLists>>["vans"],
-      busDrivers: {} as Record<string, string>,
-      aimSchool: false,
-    };
-  });
-  return (
-    <DriverLists
-      riders={lists.riders}
-      buses={lists.buses}
-      vans={lists.vans}
-      busDrivers={lists.busDrivers}
-      aimSchool={lists.aimSchool}
-    />
-  );
-}
+const EMPTY_OVERVIEW = {
+  schoolName: "School",
+  schoolLogoUrl: null,
+  companyName: "Bus company",
+  companyEmail: "",
+  aimSchool: false,
+  assigned: 0,
+  waiting: 0,
+  buses: [] as VehicleRosterCard[],
+  vans: [] as VehicleRosterCard[],
+  searchIndex: [],
+};
 
-export default async function PrintPage() {
+export default async function PrintPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ v?: string; date?: string; printAll?: string }>;
+}) {
   const session = await getSession();
   if (!session) return null;
+  const { v, date: dateRaw, printAll: printAllRaw } = await searchParams;
+  const date = dateRaw || todayKey();
+  const printAll = printAllRaw === "1";
+  const selected = parseVehicleKey(v);
+
+  const overview =
+    (await loadVehicleRosterOverviewHttp(session.schoolId, date).catch(
+      (error) => {
+        console.error("Vehicle roster overview failed", error);
+        return null;
+      },
+    )) || EMPTY_OVERVIEW;
+
+  const card = selected
+    ? [...overview.buses, ...overview.vans].find((row) => row.key === selected.key) ||
+      ({
+        key: selected.key,
+        kind: selected.kind,
+        id: selected.id,
+        name: selected.kind === "bus" ? `Bus ${selected.id}` : selected.id,
+        driverName: "",
+        driverPhone: "",
+        amCount: 0,
+        pmCount: 0,
+        uniqueCount: 0,
+      } satisfies VehicleRosterCard)
+    : null;
+
+  const allDetails = printAll
+    ? (
+        await loadAllVehicleRosterDetailsHttp(session.schoolId, date).catch(
+          (error) => {
+            console.error("Vehicle roster print-all failed", error);
+            return null;
+          },
+        )
+      )?.details || []
+    : [];
+
+  const detail =
+    !printAll && card
+      ? await loadVehicleRosterDetailHttp(session.schoolId, card, date).catch(
+          (error) => {
+            console.error("Vehicle roster detail failed", error);
+            return null;
+          },
+        )
+      : printAll
+        ? allDetails[0] || null
+        : null;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-serif text-4xl text-navy">Print list</h1>
-        <p className="mt-2 max-w-3xl text-muted">
-          Print for drivers in case they do not have the student roster from the
-          bus company.
-        </p>
-      </div>
-
-      <Suspense
-        fallback={
-          <div className="h-64 animate-pulse rounded-2xl border border-line bg-card" />
-        }
-      >
-        <SchoolPrintLists schoolId={session.schoolId} />
-      </Suspense>
-    </div>
+    <VehicleRosters
+      overview={overview}
+      detail={printAll ? null : detail}
+      allDetails={allDetails}
+      date={date}
+      selectedKey={selected?.key || ""}
+      printAll={printAll}
+      basePath="/print"
+      showContacts={session.role !== "TEACHER"}
+    />
   );
 }

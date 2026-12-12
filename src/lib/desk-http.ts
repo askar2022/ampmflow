@@ -370,7 +370,7 @@ export type DeskOverview = {
   matchTotal: number;
 };
 
-type SlimStudent = {
+export type SlimStudent = {
   id: string;
   studentId?: string;
   firstName?: string;
@@ -383,7 +383,7 @@ type SlimStudent = {
 const SLIM_PAGE = 9999;
 const IN_CHUNK = 200;
 
-function vanFromNotes(notes?: string | null) {
+export function vanFromNotes(notes?: string | null) {
   return notes?.match(/Van\s+[A-Za-z0-9-]+/i)?.[0] || "";
 }
 
@@ -394,7 +394,7 @@ function gradeRankValue(grade: string) {
   return Number.isFinite(number) ? number : 99;
 }
 
-async function fetchAllSlimStudents(
+export async function fetchAllSlimStudents(
   schoolId: string,
 ): Promise<SlimStudent[] | null> {
   const db = supabaseAdmin();
@@ -437,7 +437,7 @@ function settleQuery<T>(
     .catch(() => [] as T[]);
 }
 
-async function fetchAssignmentsForIds(ids: string[]): Promise<PlanRow[]> {
+export async function fetchAssignmentsForIds(ids: string[]): Promise<PlanRow[]> {
   const db = supabaseAdmin();
   if (!db || !ids.length) return [];
   const out: PlanRow[] = [];
@@ -762,13 +762,28 @@ export async function loadVehiclesHttp(schoolId: string) {
 export async function loadSchoolNameHttp(schoolId: string) {
   const sb = supabaseAdmin();
   if (!sb) return null;
-  const { data, error } = await sb
+  const withLogo = await sb
+    .from("School")
+    .select("name, logoUrl")
+    .eq("id", schoolId)
+    .maybeSingle();
+  if (!withLogo.error && withLogo.data) {
+    const name = String(withLogo.data.name || "");
+    if (name) {
+      return {
+        name,
+        logoUrl: String(withLogo.data.logoUrl || "") || null,
+      };
+    }
+  }
+  const named = await sb
     .from("School")
     .select("name")
     .eq("id", schoolId)
     .maybeSingle();
-  if (error) return null;
-  return data?.name ? { name: data.name as string } : null;
+  if (named.error || !named.data) return null;
+  const name = String(named.data.name || "");
+  return name ? { name, logoUrl: null } : null;
 }
 
 export async function loadBusCompanyEmailHttp(schoolId: string) {

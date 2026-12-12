@@ -2,10 +2,14 @@
 
 import { getSession } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
-import { formatLongDate, schoolNow } from "@/lib/dates";
+import { formatLongDate, schoolNow, todayKey } from "@/lib/dates";
 import { sendMail, smtpConfigured } from "@/lib/email";
 import { usableOpsEmail } from "@/lib/ops-change-emails";
-import { loadDriverLists, oneVehicleText } from "@/lib/ridership";
+import {
+  loadVehicleRosterDetailHttp,
+  rosterText,
+  type VehicleRosterCard,
+} from "@/lib/vehicle-rosters";
 
 function parseSendTo(raw: string) {
   return [
@@ -22,6 +26,8 @@ export async function emailDriverList(args: {
   to: string;
   bus?: string;
   van?: string;
+  trip?: "AM" | "PM" | "BOTH";
+  date?: string;
 }) {
   const user = await getSession();
   if (
@@ -59,17 +65,45 @@ export async function emailDriverList(args: {
     };
   }
 
-  const lists = await loadDriverLists(user.schoolId);
-  const picked = oneVehicleText({
-    riders: lists.riders,
-    vans: lists.vans,
-    bus: bus || undefined,
-    van: van || undefined,
-  });
-  if (!picked.rows.length) {
+  const day = args.date || todayKey();
+  const vehicle: VehicleRosterCard = bus
+    ? {
+        key: `bus:${bus}`,
+        kind: "bus",
+        id: bus,
+        name: `Bus ${bus}`,
+        driverName: "",
+        driverPhone: "",
+        amCount: 0,
+        pmCount: 0,
+        uniqueCount: 0,
+      }
+    : {
+        key: `van:${van}`,
+        kind: "van",
+        id: van,
+        name: van,
+        driverName: "",
+        driverPhone: "",
+        amCount: 0,
+        pmCount: 0,
+        uniqueCount: 0,
+      };
+
+  const detail = await loadVehicleRosterDetailHttp(user.schoolId, vehicle, day);
+  if (!detail?.students.length) {
     return {
       ok: false as const,
       error: "No students on that bus or van yet.",
+      recipients,
+    };
+  }
+
+  const picked = rosterText(detail, args.trip || "BOTH");
+  if (!picked.rows.length) {
+    return {
+      ok: false as const,
+      error: "No students on that trip yet.",
       recipients,
     };
   }

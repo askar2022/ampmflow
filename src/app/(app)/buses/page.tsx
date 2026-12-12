@@ -250,7 +250,7 @@ export default async function RosterPage({
           Ask your administrator to upload the student file. Front Desk then
           searches those students. Print each bus list on{" "}
           <Link href="/print" className="font-semibold text-navy underline">
-            Print list
+            Vehicle Rosters
           </Link>
           .
         </p>

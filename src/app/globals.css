@@ -745,10 +745,85 @@ textarea {
   box-shadow: 0 16px 40px rgba(16, 32, 48, 0.18);
 }
 
+.print-only { display: none !important; }
+
+.roster-print-page {
+  background: #fff;
+  color: #111;
+  padding: 0.5rem 0 1.5rem;
+}
+.roster-print-head {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  border-bottom: 2px solid #111;
+  padding-bottom: 0.75rem;
+}
+.roster-print-logo {
+  height: 3rem;
+  width: auto;
+}
+.roster-print-mark {
+  border: 1px solid #111;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 0.55rem 0.5rem;
+}
+.roster-print-school {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.roster-print-sub {
+  font-size: 0.8rem;
+  color: #444;
+}
+.roster-print-head h1 {
+  margin: 0.35rem 0 0;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+}
+.roster-print-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0.85rem 0;
+  font-size: 0.9rem;
+}
+.roster-print-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.roster-print-table th,
+.roster-print-table td {
+  border-bottom: 1px solid #ccc;
+  padding: 0.4rem 0.35rem;
+  text-align: left;
+}
+.roster-print-table th {
+  border-bottom: 1px solid #111;
+}
+.roster-print-alpha,
+.roster-print-sign,
+.roster-print-foot {
+  font-size: 0.75rem;
+  color: #444;
+}
+.roster-print-sign { margin-top: 1.25rem; }
+.roster-print-foot {
+  margin-top: 1.5rem;
+  text-align: center;
+}
+
 @media print {
   .no-print { display: none !important; }
   .print-only { display: block !important; }
-  body { background: white; color: #102a43; }
+  body { background: white; color: #111; }
+  .roster-print-page {
+    break-after: page;
+    page-break-after: always;
+  }
   .print-sheet {
     box-shadow: none !important;
     border: 1px solid #d7e0e7 !important;

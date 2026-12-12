@@ -1,82 +1,50 @@
-import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { isNextNavigation } from "@/components/PageBusy";
 import { loadCompanySchools } from "@/lib/company-access";
-import { loadPrintDriverLists } from "@/lib/ridership";
-import { companyFleetForSchool } from "@/lib/school-fleet";
-import { DriverLists } from "@/app/(app)/print/DriverLists";
+import { todayKey } from "@/lib/dates";
+import {
+  loadAllVehicleRosterDetailsHttp,
+  loadVehicleRosterDetailHttp,
+  loadVehicleRosterOverviewHttp,
+  parseVehicleKey,
+  type VehicleRosterCard,
+} from "@/lib/vehicle-rosters";
+import { VehicleRosters } from "@/app/(app)/print/VehicleRosters";
 import { CompanyPrintSchoolPicker } from "./CompanyPrintSchoolPicker";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
-function PrintShell({
-  companyName,
-  schools,
-  schoolId,
-  schoolName,
-  children,
-}: {
-  companyName: string;
-  schools: { id: string; name: string; slug: string | null }[];
-  schoolId: string;
-  schoolName: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-serif text-4xl text-navy">{companyName}</h1>
-        <p className="mt-1 text-lg font-semibold text-navy">Print list</p>
-        <p className="mt-2 max-w-3xl text-muted">
-          View every bus and van for this school. Print or export PDF for
-          drivers — view only, no changes and no texts.
-        </p>
-        <CompanyPrintSchoolPicker
-          schools={schools}
-          schoolId={schoolId}
-          schoolName={schoolName}
-        />
-      </div>
-      {children}
-    </div>
-  );
-}
-
-async function CompanyPrintLists({ schoolId }: { schoolId: string }) {
-  const lists = await loadPrintDriverLists(schoolId).catch((error) => {
-    console.error("Company print list load failed", error);
-    return {
-      riders: [],
-      buses: [] as string[],
-      vans: [] as Awaited<ReturnType<typeof loadPrintDriverLists>>["vans"],
-      busDrivers: {} as Record<string, string>,
-      aimSchool: false,
-    };
-  });
-
-  return (
-    <DriverLists
-      riders={lists.riders}
-      buses={lists.buses}
-      vans={lists.vans}
-      busDrivers={lists.busDrivers}
-      aimSchool={lists.aimSchool}
-      viewOnly
-    />
-  );
-}
+const EMPTY_OVERVIEW = {
+  schoolName: "School",
+  schoolLogoUrl: null,
+  companyName: "Bus company",
+  companyEmail: "",
+  aimSchool: false,
+  assigned: 0,
+  waiting: 0,
+  buses: [] as VehicleRosterCard[],
+  vans: [] as VehicleRosterCard[],
+  searchIndex: [],
+};
 
 export default async function CompanyPrintPage({
   searchParams,
 }: {
-  searchParams: Promise<{ school?: string }>;
+  searchParams: Promise<{
+    school?: string;
+    v?: string;
+    date?: string;
+    printAll?: string;
+  }>;
 }) {
   const session = await getSession();
   if (!session) return null;
   if (session.role !== "BUS_COMPANY") redirect("/print");
 
-  const { school: wanted } = await searchParams;
+  const { school: wanted, v, date: dateRaw, printAll: printAllRaw } =
+    await searchParams;
   let schools: Awaited<ReturnType<typeof loadCompanySchools>> = [];
   try {
     schools = await loadCompanySchools(session);
@@ -93,7 +61,7 @@ export default async function CompanyPrintPage({
     return (
       <div>
         <h1 className="font-serif text-4xl text-navy">{companyName}</h1>
-        <p className="mt-1 text-lg font-semibold text-navy">Print list</p>
+        <p className="mt-1 text-lg font-semibold text-navy">Vehicle Rosters</p>
         <p className="mt-2 text-muted">
           No school is assigned to this login yet. Ask AMPM Flow to add the
           schools you serve.
@@ -102,34 +70,58 @@ export default async function CompanyPrintPage({
     );
   }
 
-  const fleet = companyFleetForSchool(selected.name);
+  const date = dateRaw || todayKey();
+  const printAll = printAllRaw === "1";
+  const picked = parseVehicleKey(v);
+  const overview =
+    (await loadVehicleRosterOverviewHttp(selected.id, date).catch((error) => {
+      console.error("Company vehicle roster overview failed", error);
+      return null;
+    })) || { ...EMPTY_OVERVIEW, schoolName: selected.name, companyName };
+
+  const card = picked
+    ? [...overview.buses, ...overview.vans].find((row) => row.key === picked.key) ||
+      null
+    : null;
+
+  const allDetails = printAll
+    ? (
+        await loadAllVehicleRosterDetailsHttp(selected.id, date).catch((error) => {
+          console.error("Company vehicle roster print-all failed", error);
+          return null;
+        })
+      )?.details || []
+    : [];
+
+  const detail =
+    !printAll && card
+      ? await loadVehicleRosterDetailHttp(selected.id, card, date).catch((error) => {
+          console.error("Company vehicle roster detail failed", error);
+          return null;
+        })
+      : null;
 
   return (
-    <PrintShell
-      companyName={companyName}
-      schools={schools}
-      schoolId={selected.id}
-      schoolName={selected.name}
-    >
-      <Suspense
-        fallback={
-          <DriverLists
-            riders={[]}
-            buses={fleet?.buses || []}
-            vans={
-              fleet?.vans.map((van) => ({
-                id: van.id,
-                name: van.name,
-                driverName: "",
-              })) || []
-            }
-            aimSchool={Boolean(fleet?.hideVan)}
-            viewOnly
-          />
-        }
-      >
-        <CompanyPrintLists schoolId={selected.id} />
-      </Suspense>
-    </PrintShell>
+    <div className="space-y-6">
+      <div className="no-print">
+        <CompanyPrintSchoolPicker
+          schools={schools}
+          schoolId={selected.id}
+          schoolName={selected.name}
+        />
+      </div>
+      <VehicleRosters
+        overview={overview}
+        detail={detail}
+        allDetails={allDetails}
+        date={date}
+        selectedKey={picked?.key || ""}
+        printAll={printAll}
+        basePath="/company/print"
+        extraParams={{ school: selected.id }}
+        viewOnly
+        showContacts
+      />
+    </div>
   );
 }
