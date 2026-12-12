@@ -15,9 +15,11 @@ import {
 import {
   removeReceptionStudent,
   saveReceptionStudentInfo,
+  saveStudentSped,
 } from "@/app/actions/reception";
 import { displayTeacherName, planSummary, planTone } from "@/lib/format";
 import type { DeskOverview, DeskViewFilter } from "@/lib/desk-http";
+import { isSpedNotes } from "@/lib/sped";
 import type { EffectiveStudent } from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -81,6 +83,14 @@ function rideClass(kind: RideKind) {
   }
   if (kind === "van") return "border-teal/20 bg-teal/10 text-teal";
   return "border-amber-200 bg-amber-50 text-amber-700";
+}
+
+function SpedBadge() {
+  return (
+    <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-violet-800">
+      SPED
+    </span>
+  );
 }
 
 function RideBadge({
@@ -282,10 +292,17 @@ export function ReceptionDesk({
   const [infoTeacherEmail, setInfoTeacherEmail] = useState("");
   const [infoParentPhone, setInfoParentPhone] = useState("");
   const [openInfo, setOpenInfo] = useState(false);
+  const [spedOn, setSpedOn] = useState(
+    isSpedNotes(startingStudent?.notes),
+  );
 
   useEffect(() => {
     setQuery(serverQuery);
   }, [serverQuery]);
+
+  useEffect(() => {
+    if (startingStudent) setSpedOn(isSpedNotes(startingStudent.notes));
+  }, [startingStudent?.id, startingStudent?.notes]);
 
   useEffect(() => {
     const next = query.trim();
@@ -366,6 +383,7 @@ export function ReceptionDesk({
         : "",
     );
     setOpenInfo(false);
+    setSpedOn(isSpedNotes(student.notes));
     router.replace(
       deskHref({
         q: serverQuery,
@@ -469,6 +487,26 @@ export function ReceptionDesk({
           page,
         }),
       );
+      router.refresh();
+    });
+  }
+
+  function toggleSped(next: boolean) {
+    if (!selected) return;
+    setSpedOn(next);
+    setError("");
+    setMessage("");
+    startTransition(async () => {
+      const result = await saveStudentSped({
+        studentId: selected.id,
+        sped: next,
+      });
+      if (!result.ok) {
+        setSpedOn(!next);
+        setError(result.error);
+        return;
+      }
+      setMessage(result.message);
       router.refresh();
     });
   }
@@ -623,7 +661,18 @@ export function ReceptionDesk({
           ))}
         </select>
         <select
-          value={serverRide}
+          value={serverRide === "sped" ? "sped" : ""}
+          onChange={(event) => go({ ride: event.target.value, page: 1 })}
+          className="h-10 rounded-full border border-violet-200 bg-violet-50 px-3 text-sm font-semibold text-violet-900"
+        >
+          <option value="">All students</option>
+          <option value="sped">
+            SPED students
+            {overview.spedCount ? ` (${overview.spedCount})` : ""}
+          </option>
+        </select>
+        <select
+          value={serverRide === "sped" ? "" : serverRide}
           onChange={(event) => go({ ride: event.target.value, page: 1 })}
           className="h-10 rounded-full border border-line bg-white px-3 text-sm font-semibold text-navy"
         >
@@ -669,8 +718,11 @@ export function ReceptionDesk({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="font-extrabold text-navy">
-                      {student.fullName}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="font-extrabold text-navy">
+                        {student.fullName}
+                      </div>
+                      {isSpedNotes(student.notes) ? <SpedBadge /> : null}
                     </div>
                     <div className="mt-0.5 text-sm text-muted">
                       Grade {gradeOnly(student.grade)} · {teacherLabel(student)}
@@ -697,9 +749,11 @@ export function ReceptionDesk({
           })}
           {!students.length ? (
             <p className="px-1 py-4 text-sm text-muted">
-              {filtersOn
-                ? "No student matches those filters."
-                : "No students on the roster yet. Load them on Roster."}
+              {serverRide === "sped"
+                ? "No SPED students yet. Open a student and check SPED student."
+                : filtersOn
+                  ? "No student matches those filters."
+                  : "No students on the roster yet. Load them on Roster."}
             </p>
           ) : null}
         </div>
@@ -733,8 +787,11 @@ export function ReceptionDesk({
                           {initials(student.fullName) || "ST"}
                         </span>
                         <div>
-                          <div className="font-extrabold text-navy">
-                            {student.fullName}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="font-extrabold text-navy">
+                              {student.fullName}
+                            </div>
+                            {isSpedNotes(student.notes) ? <SpedBadge /> : null}
                           </div>
                           {hasDeskChange(student) ? (
                             <div className="text-[11px] font-semibold text-amber-800">
@@ -775,9 +832,11 @@ export function ReceptionDesk({
               {!students.length ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-6 text-sm text-muted">
-                    {filtersOn
-                      ? "No student matches those filters."
-                      : "No students on the roster yet. Load them on Roster."}
+                    {serverRide === "sped"
+                      ? "No SPED students yet. Open a student and check SPED student."
+                      : filtersOn
+                        ? "No student matches those filters."
+                        : "No students on the roster yet. Load them on Roster."}
                   </td>
                 </tr>
               ) : null}
@@ -874,9 +933,10 @@ export function ReceptionDesk({
               <div>
                 <h2
                   id={`desk-student-${selected.id}`}
-                  className="font-serif text-3xl text-navy"
+                  className="flex flex-wrap items-center gap-2 font-serif text-3xl text-navy"
                 >
                   {selected.fullName}
+                  {spedOn ? <SpedBadge /> : null}
                 </h2>
                 <p className="mt-1 text-muted">
                   {selected.studentId} · Grade {selected.grade}
@@ -1096,6 +1156,23 @@ export function ReceptionDesk({
                   ) : null}
                 </div>
               </div>
+
+              <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={spedOn}
+                  disabled={pending}
+                  onChange={(event) => toggleSped(event.target.checked)}
+                  className="mt-1 h-4 w-4"
+                />
+                <span>
+                  <span className="font-semibold text-navy">SPED student</span>
+                  <span className="mt-0.5 block text-sm text-muted">
+                    Mark this student so Front Desk can filter SPED riders and
+                    see which van or bus they ride.
+                  </span>
+                </span>
+              </label>
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 <Field

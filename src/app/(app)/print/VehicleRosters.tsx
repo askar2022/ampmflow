@@ -107,6 +107,7 @@ export function VehicleRosters({
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const [spedOnly, setSpedOnly] = useState(false);
   const [trip, setTrip] = useState<TripFilter>("all");
   const [grade, setGrade] = useState("");
   const [printTrip, setPrintTrip] = useState<PrintTrip>("BOTH");
@@ -119,23 +120,31 @@ export function VehicleRosters({
   const [pending, start] = useTransition();
 
   const vehicles = [...overview.buses, ...overview.vans];
+  const vehicleName = (key: string) =>
+    vehicles.find((card) => card.key === key)?.name || key;
   const needle = query.trim().toLowerCase();
   const studentHits = useMemo(() => {
+    const source = spedOnly
+      ? overview.searchIndex.filter((hit) => hit.sped)
+      : overview.searchIndex;
+    if (spedOnly && !needle) return source;
     if (!needle || needle.startsWith("bus") || needle.startsWith("van")) {
-      return [];
+      return spedOnly ? source : [];
     }
-    return overview.searchIndex.filter((hit) =>
+    return source.filter((hit) =>
       [hit.name, hit.studentId, hit.grade].join(" ").toLowerCase().includes(needle),
     );
-  }, [needle, overview.searchIndex]);
+  }, [needle, overview.searchIndex, spedOnly]);
   const hitKeys = new Set(studentHits.flatMap((hit) => hit.vehicles));
 
   const visibleBuses = overview.buses.filter((card) => {
+    if (spedOnly) return hitKeys.has(card.key);
     if (!needle) return true;
     if (hitKeys.has(card.key)) return true;
     return card.name.toLowerCase().includes(needle);
   });
   const visibleVans = overview.vans.filter((card) => {
+    if (spedOnly) return hitKeys.has(card.key);
     if (!needle) return true;
     if (hitKeys.has(card.key)) return true;
     return card.name.toLowerCase().includes(needle);
@@ -280,17 +289,61 @@ export function VehicleRosters({
           })}
         </div>
 
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search a student, bus, or van"
-            className="min-h-[44px] w-full rounded-2xl border border-line bg-white py-2 pl-10 pr-4 text-base"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search a student, bus, or van"
+              className="min-h-[44px] w-full rounded-2xl border border-line bg-white py-2 pl-10 pr-4 text-base"
+            />
+          </label>
+          <select
+            value={spedOnly ? "sped" : ""}
+            onChange={(event) => setSpedOnly(event.target.value === "sped")}
+            className="min-h-[44px] rounded-2xl border border-violet-200 bg-violet-50 px-3 text-sm font-semibold text-violet-900"
+          >
+            <option value="">All students</option>
+            <option value="sped">
+              SPED students
+              {overview.spedCount ? ` (${overview.spedCount})` : ""}
+            </option>
+          </select>
         </div>
-        {studentHits.length ? (
+        {spedOnly ? (
+          <div className="rounded-2xl border border-violet-200 bg-violet-50 px-4 py-3">
+            {studentHits.length ? (
+              <ul className="space-y-2 text-sm">
+                {studentHits.map((hit) => (
+                  <li key={hit.id} className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-navy">{hit.name}</span>
+                    {hit.vehicles.length ? (
+                      hit.vehicles.map((key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => go({ vehicle: key, date })}
+                          className="rounded-full border border-violet-200 bg-white px-2.5 py-0.5 text-xs font-bold text-violet-900"
+                        >
+                          {vehicleName(key)}
+                        </button>
+                      ))
+                    ) : (
+                      <span className="text-muted">No ride yet</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted">
+                No SPED students yet. Mark them on Front Desk under View
+                Student.
+              </p>
+            )}
+          </div>
+        ) : studentHits.length ? (
           <p className="text-sm text-muted">
             {studentHits.slice(0, 3).map((hit) => hit.name).join(", ")}
             {studentHits.length > 3 ? ` and ${studentHits.length - 3} more` : ""} — click
@@ -807,7 +860,16 @@ function SelectedRoster({
           <tbody>
             {rows.map((row) => (
               <tr key={row.id} className="border-b border-line last:border-0">
-                <td className="py-2 pr-3 font-semibold">{row.name}</td>
+                <td className="py-2 pr-3 font-semibold">
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {row.name}
+                    {row.sped ? (
+                      <span className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-violet-800">
+                        SPED
+                      </span>
+                    ) : null}
+                  </span>
+                </td>
                 <td className="py-2 pr-3">{row.grade}</td>
                 <td className="py-2 pr-3">{row.teacherName}</td>
                 {showContacts ? (

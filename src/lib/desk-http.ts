@@ -16,6 +16,7 @@ import {
   isNiaSchool,
   vanNameKey,
 } from "./school-fleet";
+import { isSpedNotes } from "./sped";
 import { supabaseAdmin } from "./supabase-admin";
 import type {
   Destination,
@@ -363,6 +364,7 @@ export type DeskOverview = {
   activeVans: number;
   assigned: number;
   unassigned: number;
+  spedCount: number;
   grades: string[];
   teachers: string[];
   rides: DeskRideOption[];
@@ -378,6 +380,7 @@ export type SlimStudent = {
   grade?: string;
   classroomId?: string | null;
   vehicleId?: string | null;
+  notes?: string | null;
 };
 
 const SLIM_PAGE = 9999;
@@ -394,12 +397,48 @@ function gradeRankValue(grade: string) {
   return Number.isFinite(number) ? number : 99;
 }
 
+export async function updateStudentNotesHttp(
+  schoolId: string,
+  studentId: string,
+  notes: string,
+) {
+  const db = supabaseAdmin();
+  if (!db) return false;
+  const { error } = await db
+    .from("Student")
+    .update({ notes })
+    .eq("id", studentId)
+    .eq("schoolId", schoolId);
+  if (error) {
+    console.error("Supabase student notes update failed", error.message);
+    return false;
+  }
+  return true;
+}
+
+export async function loadStudentNotesHttp(schoolId: string, studentId: string) {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const { data, error } = await db
+    .from("Student")
+    .select("id, notes")
+    .eq("id", studentId)
+    .eq("schoolId", schoolId)
+    .maybeSingle();
+  if (error || !data) {
+    if (error) console.error("Supabase student notes lookup failed", error.message);
+    return null;
+  }
+  return typeof data.notes === "string" ? data.notes : "";
+}
+
 export async function fetchAllSlimStudents(
   schoolId: string,
 ): Promise<SlimStudent[] | null> {
   const db = supabaseAdmin();
   if (!db) return null;
   const columnSets = [
+    "id, studentId, firstName, lastName, grade, classroomId, vehicleId, notes",
     "id, studentId, firstName, lastName, grade, classroomId, vehicleId",
     "id, studentId, firstName, lastName, grade, classroomId",
     "id, firstName, lastName, grade, classroomId",
@@ -588,6 +627,7 @@ export async function loadDeskOverviewHttp(
   const activeVans = vanUsed.size || vehicles.length;
   const totalStudents = slim.length;
   const unassigned = Math.max(0, totalStudents - assigned);
+  const spedCount = slim.filter((row) => isSpedNotes(row.notes)).length;
 
   const grades = [
     ...new Set(slim.map((row) => row.grade || "—").filter(Boolean)),
@@ -618,6 +658,7 @@ export async function loadDeskOverviewHttp(
     if (view === "unassigned" && info.hasRide) return false;
     if (view === "buses" && !info.buses.length) return false;
     if (view === "vans" && !info.vans.length && !info.vanIds.length) return false;
+    if (ride === "sped" && !isSpedNotes(row.notes)) return false;
     if (ride === "none" && info.hasRide) return false;
     if (ride === "waiting" && !info.waiting) return false;
     if (ride.startsWith("bus:")) {
@@ -630,7 +671,12 @@ export async function loadDeskOverviewHttp(
     } else if (ride.startsWith("ride:van:")) {
       const wanted = ride.slice("ride:van:".length);
       if (!info.vans.includes(wanted)) return false;
-    } else if (ride && ride !== "none" && ride !== "waiting") {
+    } else if (
+      ride &&
+      ride !== "none" &&
+      ride !== "waiting" &&
+      ride !== "sped"
+    ) {
       return false;
     }
     if (!needle) return true;
@@ -657,6 +703,7 @@ export async function loadDeskOverviewHttp(
     activeVans,
     assigned,
     unassigned,
+    spedCount,
     grades,
     teachers: teacherNames,
     rides,

@@ -27,6 +27,7 @@ const EMPTY_OVERVIEW: DeskOverview = {
   activeVans: 0,
   assigned: 0,
   unassigned: 0,
+  spedCount: 0,
   grades: [],
   teachers: [],
   rides: [],

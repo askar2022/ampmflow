@@ -3,7 +3,13 @@
 import { randomUUID } from "crypto";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
-import { prisma } from "@/lib/prisma";
+import { isDatabaseConfigured, prisma } from "@/lib/prisma";
+import {
+  loadStudentNotesHttp,
+  updateStudentNotesHttp,
+} from "@/lib/desk-http";
+import { withSpedTag } from "@/lib/sped";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getSession } from "@/lib/auth";
 import { todayKey } from "@/lib/dates";
 import { updateTransportation } from "@/app/actions/transportation";
@@ -667,6 +673,65 @@ export async function saveReceptionStudentInfo(input: {
   return { ok: true as const, message: "Student info saved." };
 }
 
+export async function saveStudentSped(input: {
+  studentId: string;
+  sped: boolean;
+}) {
+  const user = await getSession();
+  if (!user) return { ok: false as const, error: "Please sign in." };
+  if (!["FRONT_DESK", "COORDINATOR", "ADMINISTRATOR"].includes(user.role)) {
+    return { ok: false as const, error: "You cannot edit student info." };
+  }
+
+  const httpsReady = Boolean(supabaseAdmin());
+  let current: string | null = await loadStudentNotesHttp(
+    user.schoolId,
+    input.studentId,
+  );
+  if (current === null && !httpsReady && isDatabaseConfigured()) {
+    const row = await prisma.student
+      .findFirst({
+        where: { id: input.studentId, schoolId: user.schoolId },
+        select: { notes: true },
+      })
+      .catch(() => null);
+    if (row) current = row.notes || "";
+  }
+  if (current === null) {
+    return { ok: false as const, error: "Student not found." };
+  }
+
+  const nextNotes = withSpedTag(current, input.sped);
+  const savedHttp = await updateStudentNotesHttp(
+    user.schoolId,
+    input.studentId,
+    nextNotes,
+  );
+  if (!savedHttp) {
+    if (httpsReady || !isDatabaseConfigured()) {
+      return { ok: false as const, error: "Could not save the SPED mark." };
+    }
+    const updated = await prisma.student
+      .updateMany({
+        where: { id: input.studentId, schoolId: user.schoolId },
+        data: { notes: nextNotes },
+      })
+      .catch(() => null);
+    if (!updated?.count) {
+      return { ok: false as const, error: "Could not save the SPED mark." };
+    }
+  }
+
+  revalidatePath("/dashboard");
+  revalidatePath("/print");
+  revalidatePath("/company/print");
+  return {
+    ok: true as const,
+    message: input.sped ? "Marked as SPED." : "SPED mark removed.",
+    notes: nextNotes,
+  };
+}
+
 export async function removeReceptionStudent(input: {
   studentId: string;
   reason: string;
@@ -785,6 +850,7 @@ async function createRequestedStudent(args: {
   parentEmail: string;
   address: string;
   emergency: string;
+  sped?: boolean;
 }) {
   const teacherName = args.teacherName.trim() || "Unassigned";
   const classroomName =
@@ -843,6 +909,7 @@ async function createRequestedStudent(args: {
       emergencyPhone: args.emergency,
       homeAddressId: home.id,
       enrollmentSource: "ROUTE_REQUEST",
+      notes: withSpedTag("", Boolean(args.sped)),
     },
   });
   return loadStudent(student.id);
@@ -862,6 +929,7 @@ export type RouteRequestInput = {
   frontDeskEmail?: string;
   address: string;
   emergencyContact: string;
+  sped?: boolean;
 };
 
 export async function requestRoute(input: RouteRequestInput) {
@@ -925,10 +993,14 @@ export async function requestRoute(input: RouteRequestInput) {
       parentEmail,
       address,
       emergency,
+      sped: Boolean(input.sped),
     });
   }
 
   if (loaded && loaded.record.schoolId === user.schoolId) {
+    const nextNotes = input.sped
+      ? withSpedTag(loaded.record.notes || "", true)
+      : loaded.record.notes || "";
     await prisma.student.update({
       where: { id: loaded.record.id },
       data: {
@@ -936,8 +1008,16 @@ export async function requestRoute(input: RouteRequestInput) {
         lastName,
         grade: grade || loaded.record.grade,
         parentPhone,
+        notes: nextNotes,
       },
     });
+    if (input.sped) {
+      await updateStudentNotesHttp(
+        user.schoolId,
+        loaded.record.id,
+        nextNotes,
+      ).catch(() => false);
+    }
     await prisma.$executeRaw`
       UPDATE "Student"
       SET "parentEmail" = ${parentEmail},
@@ -1024,6 +1104,7 @@ export async function requestRoute(input: RouteRequestInput) {
           busCompanyEmail,
           address,
           emergency,
+          input.sped ? "SPED student" : "",
           `Entered by ${user.name}.`,
         ]
           .filter(Boolean)
@@ -1032,6 +1113,7 @@ export async function requestRoute(input: RouteRequestInput) {
         busNumber: null,
         payload: JSON.stringify({
           kind: "ROUTE_REQUEST",
+          sped: Boolean(input.sped),
           emails: requestNotifyEmailsPayload({
             parentEmail,
             parentPhone,
@@ -1055,6 +1137,7 @@ export async function requestRoute(input: RouteRequestInput) {
   revalidatePath("/waiting");
   revalidatePath("/changes");
   revalidatePath("/company");
+  revalidatePath("/print");
 
   scheduleChangeNotify(() =>
     notifyRouteRequest({

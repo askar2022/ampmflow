@@ -11,6 +11,7 @@ import {
 } from "./desk-http";
 import { formatAddress } from "./format";
 import { companyFleetForSchool, vanNameKey } from "./school-fleet";
+import { isSpedNotes } from "./sped";
 import { supabaseAdmin } from "./supabase-admin";
 import type { EffectiveStudent } from "./types";
 
@@ -32,6 +33,7 @@ export type VehicleSearchHit = {
   studentId: string;
   grade: string;
   vehicles: string[];
+  sped: boolean;
 };
 
 export type VehicleRosterOverview = {
@@ -42,6 +44,7 @@ export type VehicleRosterOverview = {
   aimSchool: boolean;
   assigned: number;
   waiting: number;
+  spedCount: number;
   buses: VehicleRosterCard[];
   vans: VehicleRosterCard[];
   searchIndex: VehicleSearchHit[];
@@ -63,6 +66,7 @@ export type VehicleRosterStudent = {
   pmDropoff: string;
   daycareName: string;
   daycareSchedule: string;
+  sped: boolean;
 };
 
 export type VehicleRosterDetail = {
@@ -308,6 +312,7 @@ export async function loadVehicleRosterOverviewHttp(
       studentId: row.studentId || "",
       grade: row.grade || "—",
       vehicles: [...new Set(vehiclesForStudent)],
+      sped: isSpedNotes(row.notes),
     });
   }
 
@@ -391,6 +396,7 @@ export async function loadVehicleRosterOverviewHttp(
     aimSchool,
     assigned,
     waiting: Math.max(0, slim.length - assigned),
+    spedCount: searchIndex.filter((hit) => hit.sped).length,
     buses,
     vans,
     searchIndex,
@@ -481,6 +487,7 @@ async function detailFromOverview(
         daycareSchedule: [student.am.notes, student.pm.notes]
           .filter((note) => /daycare/i.test(note || ""))
           .join(" · "),
+        sped: isSpedNotes(student.notes),
       } satisfies VehicleRosterStudent;
     })
     .filter((row): row is VehicleRosterStudent => Boolean(row))

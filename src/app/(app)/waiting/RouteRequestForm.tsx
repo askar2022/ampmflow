@@ -23,6 +23,7 @@ export function RouteRequestForm() {
   const [lastName, setLastName] = useState("");
   const [grade, setGrade] = useState("");
   const [teacherName, setTeacherName] = useState("");
+  const [sped, setSped] = useState(false);
   const [address, setAddress] = useState("");
   const [emergencyContact, setEmergencyContact] = useState("");
   const [notify, setNotify] = useState<NotifyDraft>({
@@ -100,6 +101,7 @@ export function RouteRequestForm() {
         frontDeskEmail: notify.frontDeskEmail,
         address,
         emergencyContact,
+        sped,
       });
       submitting.current = false;
       if (!result.ok) {
@@ -197,6 +199,21 @@ export function RouteRequestForm() {
                 className={fieldClass()}
               />
             </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={sped}
+                onChange={(event) => setSped(event.target.checked)}
+                className="mt-1 h-4 w-4"
+              />
+              <span>
+                <span className="font-semibold text-navy">SPED student</span>
+                <span className="mt-0.5 block text-sm font-normal text-muted">
+                  This student will show in the Front Desk SPED list with their
+                  van or bus once a ride is assigned.
+                </span>
+              </span>
+            </label>
           </div>
         ) : null}
 
@@ -261,6 +278,7 @@ export function RouteRequestForm() {
                   ["Student", `${firstName} ${lastName}`.trim()],
                   ["Grade", grade],
                   ["Teacher", teacherName || "—"],
+                  ["SPED", sped ? "Yes" : "No"],
                   ["Address", address],
                   ["Emergency", emergencyContact || "—"],
                 ] as const

@@ -20,6 +20,7 @@ const EMPTY_OVERVIEW = {
   aimSchool: false,
   assigned: 0,
   waiting: 0,
+  spedCount: 0,
   buses: [] as VehicleRosterCard[],
   vans: [] as VehicleRosterCard[],
   searchIndex: [],
