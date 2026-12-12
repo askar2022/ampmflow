@@ -76,6 +76,14 @@ function requestFromChange(row: {
   const blob = `${row.title} ${row.details} ${row.payload || ""}`;
   try {
     const payload = row.payload ? JSON.parse(row.payload) : null;
+    if (payload?.kind === "DISCONTINUE" || /discontinue/i.test(row.title)) {
+      return {
+        title: "Discontinue transportation",
+        summary: payload?.reason
+          ? String(payload.reason)
+          : "Remove bus or van service",
+      };
+    }
     if (payload?.destination === "DAYCARE" || payload?.daycareName) {
       const days = normalizeWeekdays(payload?.daycareDays);
       if (days.length) {
@@ -106,6 +114,12 @@ function requestFromChange(row: {
     }
   } catch {
     // ignore
+  }
+  if (/discontinue|removal/i.test(blob)) {
+    return {
+      title: "Discontinue transportation",
+      summary: "Remove bus or van service",
+    };
   }
   if (/daycare/i.test(blob)) {
     return {
@@ -286,6 +300,7 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
       trips: used,
       // Permanent log: completed stays green; unfinished stay yellow.
       changed: !stillOpen,
+      removal: requestInfo.title === "Discontinue transportation",
       notifyEmails: requestHasNotifyEmails(notifyEmails)
         ? notifyEmails
         : undefined,

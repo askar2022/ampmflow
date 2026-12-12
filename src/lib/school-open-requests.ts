@@ -20,6 +20,7 @@ export type SchoolOpenRequestKind =
   | "New route request"
   | "New address change"
   | "New daycare change"
+  | "Discontinue transportation"
   | "Bus change";
 
 /** Full request details for the school View popup. */
@@ -131,6 +132,9 @@ function kindFromChangeRequest(row: {
   payload?: string | null;
 }): SchoolOpenRequestKind {
   const blob = `${row.title} ${row.details} ${row.payload || ""}`;
+  if (/discontinue|"DISCONTINUE"|removal/i.test(blob)) {
+    return "Discontinue transportation";
+  }
   if (/daycare/i.test(blob) || /"DAYCARE"/i.test(blob)) {
     return "New daycare change";
   }
@@ -153,6 +157,9 @@ function detailFromChangeRequest(row: {
 }) {
   try {
     const payload = row.payload ? JSON.parse(row.payload) : null;
+    if (payload?.kind === "DISCONTINUE") {
+      return String(payload.reason || payload.lastDay || "Removal request");
+    }
     if (payload?.daycareName) return String(payload.daycareName);
     if (payload?.customAddress) return String(payload.customAddress);
     if (payload?.address) return String(payload.address);
@@ -220,6 +227,8 @@ function companyFromRequest(
   const assigned = (row.busNumber || "").trim();
   if (assigned) return assigned;
   const note = (row.companyNote || "").trim();
+  if (/^removed\b/i.test(note)) return "Removed";
+  if (/removal scheduled/i.test(note)) return "Removal scheduled";
   if (row.status === "NEEDS_CLARIFICATION" && note) {
     return `Needs check · ${note}`;
   }

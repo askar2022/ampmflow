@@ -10,11 +10,27 @@ export type WeekBars = {
   end: string;
   changes: number;
   requests: number;
+  route: number;
+  daycare: number;
+  address: number;
+  discontinue: number;
+  completed: number;
+  pending: number;
 };
+
+export type AnalyticsRange = "week" | "month" | "30d" | "custom";
 
 export type VehicleRiderCount = {
   name: string;
   riders: number;
+};
+
+export type RequestKindCounts = {
+  route: number;
+  daycare: number;
+  address: number;
+  discontinue: number;
+  other: number;
 };
 
 export type CoordinatorAnalytics = {
@@ -23,18 +39,78 @@ export type CoordinatorAnalytics = {
   vans: number;
   busRiders: number;
   vanRiders: number;
+  busOnly: number;
+  vanOnly: number;
+  bothRides: number;
+  otherRides: number;
   busCounts: VehicleRiderCount[];
   vanCounts: VehicleRiderCount[];
+  busCountsAm: VehicleRiderCount[];
+  vanCountsAm: VehicleRiderCount[];
+  busCountsPm: VehicleRiderCount[];
+  vanCountsPm: VehicleRiderCount[];
   waiting: number;
   changesWeek: number;
   changesMonth: number;
   requestsWeek: number;
   requestsMonth: number;
   pendingRequests: number;
+  completedRange: number;
+  totalRequestsRange: number;
+  completionRate: number;
+  avgCompletionMinutes: number | null;
+  oldestPendingHours: number | null;
+  requestKindsRange: RequestKindCounts;
   weekLabel: string;
   monthLabel: string;
+  rangeLabel: string;
   weeks: WeekBars[];
   aimSchool: boolean;
+  gpsConnected: boolean;
+};
+
+export const EMPTY_REQUEST_KINDS: RequestKindCounts = {
+  route: 0,
+  daycare: 0,
+  address: 0,
+  discontinue: 0,
+  other: 0,
+};
+
+export const EMPTY_ANALYTICS: CoordinatorAnalytics = {
+  students: 0,
+  buses: 0,
+  vans: 0,
+  busRiders: 0,
+  vanRiders: 0,
+  busOnly: 0,
+  vanOnly: 0,
+  bothRides: 0,
+  otherRides: 0,
+  busCounts: [],
+  vanCounts: [],
+  busCountsAm: [],
+  vanCountsAm: [],
+  busCountsPm: [],
+  vanCountsPm: [],
+  waiting: 0,
+  changesWeek: 0,
+  changesMonth: 0,
+  requestsWeek: 0,
+  requestsMonth: 0,
+  pendingRequests: 0,
+  completedRange: 0,
+  totalRequestsRange: 0,
+  completionRate: 0,
+  avgCompletionMinutes: null,
+  oldestPendingHours: null,
+  requestKindsRange: { ...EMPTY_REQUEST_KINDS },
+  weekLabel: "",
+  monthLabel: "",
+  rangeLabel: "",
+  weeks: [],
+  aimSchool: false,
+  gpsConnected: false,
 };
 
 function weekRange(offset = 0) {
@@ -238,6 +314,12 @@ export async function loadCoordinatorAnalytics(
       label: format(parseISO(window.start), "MMM d"),
       changes: match?.changes ?? 0,
       requests: match?.requests ?? 0,
+      route: match?.requests ?? 0,
+      daycare: 0,
+      address: 0,
+      discontinue: 0,
+      completed: 0,
+      pending: 0,
     };
   });
   const changesWeek = weekKinds.changes;
@@ -291,17 +373,39 @@ export async function loadCoordinatorAnalytics(
     vans: aimSchool ? 0 : vans,
     busRiders,
     vanRiders: aimSchool ? 0 : vanRiders,
+    busOnly: busRiders,
+    vanOnly: aimSchool ? 0 : vanRiders,
+    bothRides: 0,
+    otherRides: 0,
     busCounts,
     vanCounts: aimSchool ? [] : vanCounts,
+    busCountsAm: busCounts,
+    vanCountsAm: aimSchool ? [] : vanCounts,
+    busCountsPm: busCounts,
+    vanCountsPm: aimSchool ? [] : vanCounts,
     waiting,
     changesWeek,
     changesMonth,
     requestsWeek,
     requestsMonth,
     pendingRequests,
+    completedRange: 0,
+    totalRequestsRange: changesWeek + requestsWeek,
+    completionRate: 0,
+    avgCompletionMinutes: null,
+    oldestPendingHours: null,
+    requestKindsRange: {
+      route: requestsWeek,
+      daycare: 0,
+      address: 0,
+      discontinue: 0,
+      other: changesWeek,
+    },
     weekLabel: `${format(parseISO(thisWeek.start), "MMM d")} – ${format(parseISO(thisWeek.end), "MMM d")}`,
     monthLabel: format(parseISO(month.start), "MMMM yyyy"),
+    rangeLabel: `${format(parseISO(thisWeek.start), "MMM d")} – ${format(parseISO(thisWeek.end), "MMM d")}`,
     weeks: weekCounts,
     aimSchool,
+    gpsConnected: false,
   };
 }

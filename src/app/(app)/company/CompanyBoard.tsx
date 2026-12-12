@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { Eye } from "lucide-react";
 import { ChangeRideAssign } from "@/app/(app)/changes/ChangeRideAssign";
+import { confirmDiscontinueTransportation } from "@/app/actions/reception";
 import type { CompanySchool } from "@/lib/company-access";
 import { daycareScheduleLines } from "@/lib/daycare-days";
 import type { Trip } from "@/lib/types";
@@ -30,6 +31,7 @@ export type CompanyRequest = {
   email: { subject: string; body: string };
   trips: Trip[];
   changed: boolean;
+  removal?: boolean;
   /** Exact emails the school typed on this request (when stored). */
   notifyEmails?: {
     parentEmail: string;
@@ -45,6 +47,9 @@ export type CompanyRequest = {
 function requestTitleFor(row: CompanyRequest) {
   if (row.requestTitle) return row.requestTitle;
   const text = row.request || "";
+  if (/discontinue/i.test(text) || row.removal) {
+    return "Discontinue transportation";
+  }
   if (/daycare/i.test(text) || row.daycareDays?.length || row.daycareSchedule) {
     return "Daycare drop-off change";
   }
@@ -149,6 +154,46 @@ function ViewRequestButton({
   );
 }
 
+function ConfirmRemovalButton({ row }: { row: CompanyRequest }) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(row.changed);
+  if (done) {
+    return (
+      <span className="inline-flex h-10 w-full items-center justify-center rounded-[8px] bg-green px-3 text-sm font-semibold text-white">
+        Removed
+      </span>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      <button
+        type="button"
+        disabled={pending || !row.id}
+        onClick={() => {
+          if (!row.id) return;
+          setError("");
+          start(async () => {
+            const result = await confirmDiscontinueTransportation({
+              requestId: row.id as string,
+              studentId: row.studentId,
+            });
+            if (!result.ok) {
+              setError(result.error);
+              return;
+            }
+            setDone(true);
+          });
+        }}
+        className={`${ACTION_BTN} bg-amber-500 text-white disabled:opacity-60`}
+      >
+        {pending ? "Saving…" : "Confirm Removal"}
+      </button>
+      {error ? <p className="text-xs font-semibold text-red">{error}</p> : null}
+    </div>
+  );
+}
+
 function RequestActions({
   row,
   desk,
@@ -159,6 +204,8 @@ function RequestActions({
   return (
     <div className="flex w-full flex-col gap-2 md:max-w-[13.5rem]">
       <ViewRequestButton studentName={row.name} email={row.email} />
+      {row.removal ? <ConfirmRemovalButton row={row} /> : null}
+      {row.removal ? null : (
       <ChangeRideAssign
         requestId={row.id}
         studentId={row.studentId}
@@ -183,6 +230,7 @@ function RequestActions({
         parentPhone2={row.notifyEmails?.parentPhone2}
         nearbyEnabled
       />
+      )}
     </div>
   );
 }

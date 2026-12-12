@@ -13,7 +13,8 @@ export type ParentSmsKind =
   | "daycare-request"
   | "address-request"
   | "ride-request"
-  | "assigned";
+  | "assigned"
+  | "discontinued";
 
 function pickupTimeLine(amPickup?: string, pmPickup?: string) {
   return [
@@ -50,6 +51,14 @@ function parentChangeSms(args: {
   pmPickup?: string;
 }) {
   const name = args.student.fullName;
+  if (args.kind === "discontinued") {
+    return bilingualSms(
+      `AMPM Flow: bus or van service for ${name} has been discontinued${
+        args.when ? ` as of ${args.when}` : ""
+      }.`,
+      `${name}: adeegga bas/van waa la joojiyay.`,
+    );
+  }
   if (
     args.kind === "daycare-request" ||
     args.kind === "address-request" ||
@@ -871,6 +880,9 @@ export async function notifyRouteRequest(args: {
   parentPhone: string;
   parentEmail: string;
   busCompanyEmail: string;
+  teacherEmail?: string;
+  coordinatorEmail?: string;
+  frontDeskEmail?: string;
   address: string;
   emergency: string;
 }): Promise<ChangeNotice> {
@@ -904,8 +916,12 @@ export async function notifyRouteRequest(args: {
 
   const parent = uniqueEmails([args.parentEmail]);
   const company = uniqueEmails([args.busCompanyEmail]);
+  const teachers = uniqueEmails([args.teacherEmail]);
+  const school = uniqueEmails([args.coordinatorEmail, args.frontDeskEmail]);
   if (!parent.length) skipped.push("parent (email required)");
   if (!company.length) skipped.push("bus company (email required)");
+  if (!teachers.length) skipped.push("teacher (not on this request)");
+  if (!school.length) skipped.push("school (not on this request)");
   if (!smtpConfigured()) {
     skipped.push("email is not configured");
   } else {
@@ -920,6 +936,20 @@ export async function notifyRouteRequest(args: {
       {
         label: "bus company",
         to: company,
+        subject: companyMail.subject,
+        text: companyMail.text,
+        html: companyMail.html,
+      },
+      {
+        label: "teacher",
+        to: teachers,
+        subject: parentMail.subject,
+        text: parentMail.text,
+        html: parentMail.html,
+      },
+      {
+        label: "school",
+        to: school,
         subject: companyMail.subject,
         text: companyMail.text,
         html: companyMail.html,

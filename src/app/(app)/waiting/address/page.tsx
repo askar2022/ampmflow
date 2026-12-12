@@ -15,8 +15,6 @@ export default async function WaitingAddressPage({
   return (
     <StudentChangeRequestForm
       kind="address"
-      students={[]}
-      loadRemote
       initialStudentId={startStudentId}
       canPermanent={
         session.role === "ADMINISTRATOR" || session.role === "COORDINATOR"

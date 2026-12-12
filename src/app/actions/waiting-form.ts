@@ -8,6 +8,8 @@ import { loadDeskStudents } from "@/lib/transportation";
 export type WaitingRequestStudent = {
   id: string;
   fullName: string;
+  grade: string;
+  teacherName: string;
   parentPhone: string;
   parentPhone2: string;
   parentEmail: string;
@@ -16,61 +18,87 @@ export type WaitingRequestStudent = {
   daycareName: string;
   daycareAddress: string;
   daycarePhone: string;
+  amLabel: string;
+  pmLabel: string;
 };
 
-export type WaitingFormBootstrap = {
+export type WaitingFormEmails = {
   busCompanyEmail: string;
   coordinatorEmail: string;
   frontDeskEmail: string;
-  students: WaitingRequestStudent[];
 };
 
-/** Used after the form paints so Continue opens instantly. */
-export async function bootstrapWaitingForm(): Promise<WaitingFormBootstrap> {
-  const empty: WaitingFormBootstrap = {
-    busCompanyEmail: "",
-    coordinatorEmail: "",
-    frontDeskEmail: "",
-    students: [],
+function mapStudent(
+  row: Awaited<ReturnType<typeof loadDeskStudents>>["students"][number],
+): WaitingRequestStudent {
+  const label = (plan: typeof row.am) => {
+    const van = plan.notes?.match(/Van\s+[A-Za-z0-9-]+/i)?.[0] || "";
+    if (plan.busNumber) {
+      return /^3rd/i.test(plan.busNumber) ? "3rd bus" : `Bus ${plan.busNumber}`;
+    }
+    if (van) return van;
+    if (plan.waitingForAssignment) return "Pending";
+    return "—";
   };
-  const session = await getSession();
-  if (!session) return empty;
-
-  const [emails, desk] = await Promise.all([
-    loadSchoolEmailsHttp(session.schoolId).catch(() => empty),
-    loadDeskStudents(session.schoolId, todayKey(), { take: 800 }).catch(
-      () => null,
-    ),
-  ]);
-
-  const students: WaitingRequestStudent[] = (desk?.students || []).map(
-    (row) => ({
-      id: row.id,
-      fullName: row.fullName,
-      parentPhone: row.parentPhone === "—" ? "" : row.parentPhone || "",
-      parentPhone2: row.parentPhone2 || "",
-      parentEmail: row.parentEmail || "",
-      teacherEmail: row.teacherEmail || "",
-      homeAddress: row.homeAddress || "",
-      daycareName: row.daycareName || "",
-      daycareAddress: row.daycareAddress || "",
-      daycarePhone: row.daycarePhone || "",
-    }),
-  );
-
   return {
-    busCompanyEmail: emails.busCompanyEmail,
-    coordinatorEmail: emails.coordinatorEmail,
-    frontDeskEmail: emails.frontDeskEmail,
-    students,
+    id: row.id,
+    fullName: row.fullName,
+    grade: row.grade || "—",
+    teacherName: row.teacherName || "",
+    parentPhone: row.parentPhone === "—" ? "" : row.parentPhone || "",
+    parentPhone2: row.parentPhone2 || "",
+    parentEmail: row.parentEmail || "",
+    teacherEmail: row.teacherEmail || "",
+    homeAddress: row.homeAddress || "",
+    daycareName: row.daycareName || "",
+    daycareAddress: row.daycareAddress || "",
+    daycarePhone: row.daycarePhone || "",
+    amLabel: label(row.am),
+    pmLabel: label(row.pm),
   };
 }
 
-export async function bootstrapRouteFormEmail() {
-  const session = await getSession();
-  if (!session) return "";
-  const emails = await loadSchoolEmailsHttp(session.schoolId).catch(() => ({
+export async function bootstrapWaitingEmails(): Promise<WaitingFormEmails> {
+  const empty: WaitingFormEmails = {
     busCompanyEmail: "",
-  }));
+    coordinatorEmail: "",
+    frontDeskEmail: "",
+  };
+  const session = await getSession();
+  if (!session) return empty;
+  return loadSchoolEmailsHttp(session.schoolId).catch(() => empty);
+}
+
+export async function bootstrapRouteFormEmail() {
+  const emails = await bootstrapWaitingEmails();
   return emails.busCompanyEmail;
+}
+
+export async function searchWaitingStudents(query: string) {
+  const session = await getSession();
+  if (!session) return [] as WaitingRequestStudent[];
+  const needle = query.trim();
+  if (needle.length < 2) return [];
+  const desk = await loadDeskStudents(session.schoolId, todayKey(), {
+    query: needle,
+    take: 12,
+  }).catch(() => null);
+  return (desk?.students || []).map(mapStudent);
+}
+
+export async function loadWaitingStudent(studentId: string) {
+  const session = await getSession();
+  if (!session || !studentId) return null;
+  const desk = await loadDeskStudents(session.schoolId, todayKey(), {
+    studentIds: [studentId],
+    take: 1,
+  }).catch(() => null);
+  const row = desk?.students[0];
+  return row ? mapStudent(row) : null;
+}
+
+/** @deprecated Use searchWaitingStudents — kept so old imports still typecheck. */
+export async function bootstrapWaitingForm() {
+  const emails = await bootstrapWaitingEmails();
+  return { ...emails, students: [] as WaitingRequestStudent[] };
 }

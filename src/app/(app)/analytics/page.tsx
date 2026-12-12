@@ -1,16 +1,25 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import {
-  loadAnalyticsHttp,
-  loadSchoolNameHttp,
-} from "@/lib/desk-http";
-import { AnalyticsBoard } from "./AnalyticsBoard";
+import { EMPTY_ANALYTICS, type AnalyticsRange } from "@/lib/analytics";
 import { todayKey } from "@/lib/dates";
+import { loadAnalyticsHttp, loadSchoolNameHttp } from "@/lib/desk-http";
+import { AnalyticsBoard } from "./AnalyticsBoard";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-export default async function AnalyticsPage() {
+function asRange(value?: string): AnalyticsRange {
+  if (value === "week" || value === "month" || value === "30d" || value === "custom") {
+    return value;
+  }
+  return "month";
+}
+
+export default async function AnalyticsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string; from?: string; to?: string }>;
+}) {
   const session = await getSession();
   if (!session) return null;
   if (
@@ -21,28 +30,19 @@ export default async function AnalyticsPage() {
     redirect("/dashboard");
   }
 
+  const { range: rangeRaw, from, to } = await searchParams;
+  const range = asRange(rangeRaw);
   const school = await loadSchoolNameHttp(session.schoolId).catch(() => null);
-  const data = (await loadAnalyticsHttp(session.schoolId, school?.name).catch(
-    () => null,
-  )) || {
-    students: 0,
-    buses: 0,
-    vans: 0,
-    busRiders: 0,
-    vanRiders: 0,
-    busCounts: [],
-    vanCounts: [],
-    waiting: 0,
-    changesWeek: 0,
-    changesMonth: 0,
-    requestsWeek: 0,
-    requestsMonth: 0,
-    pendingRequests: 0,
-    weekLabel: "",
-    monthLabel: "",
-    weeks: [],
-    aimSchool: false,
-  };
+  const loaded = await loadAnalyticsHttp(session.schoolId, school?.name, {
+    range,
+    from,
+    to,
+  }).catch((error) => {
+    console.error("Analytics load failed", error);
+    return null;
+  });
+  const loadFailed = !loaded;
+  const data = loaded || EMPTY_ANALYTICS;
 
   return (
     <AnalyticsBoard
@@ -50,8 +50,10 @@ export default async function AnalyticsPage() {
       schoolName={school?.name || "School"}
       schoolId={session.schoolId}
       gpsDayKey={todayKey()}
-      gpsDays={[]}
-      gpsRows={[]}
+      range={range}
+      from={from || ""}
+      to={to || ""}
+      loadFailed={loadFailed}
     />
   );
 }

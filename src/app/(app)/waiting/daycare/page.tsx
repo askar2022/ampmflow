@@ -15,8 +15,6 @@ export default async function WaitingDaycarePage({
   return (
     <StudentChangeRequestForm
       kind="daycare"
-      students={[]}
-      loadRemote
       initialStudentId={startStudentId}
       canPermanent={
         session.role === "ADMINISTRATOR" || session.role === "COORDINATOR"

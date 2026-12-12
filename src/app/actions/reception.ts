@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { todayKey } from "@/lib/dates";
 import { updateTransportation } from "@/app/actions/transportation";
 import { canRecordChange } from "@/lib/policy";
 import {
@@ -856,6 +857,9 @@ export type RouteRequestInput = {
   parentPhone: string;
   parentEmail: string;
   busCompanyEmail: string;
+  teacherEmail?: string;
+  coordinatorEmail?: string;
+  frontDeskEmail?: string;
   address: string;
   emergencyContact: string;
 };
@@ -874,6 +878,9 @@ export async function requestRoute(input: RouteRequestInput) {
   const parentPhone = input.parentPhone.trim();
   const parentEmail = usableOpsEmail(input.parentEmail || "");
   const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
+  const teacherEmail = usableTeacherEmail(input.teacherEmail || "");
+  const coordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
+  const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
   const address = input.address.trim();
   const emergency = input.emergencyContact.trim();
 
@@ -1028,10 +1035,10 @@ export async function requestRoute(input: RouteRequestInput) {
           emails: requestNotifyEmailsPayload({
             parentEmail,
             parentPhone,
-            teacherEmail: "",
+            teacherEmail,
             busCompanyEmail,
-            coordinatorEmail: "",
-            frontDeskEmail: "",
+            coordinatorEmail,
+            frontDeskEmail,
           }),
         }),
         createdById: user.id,
@@ -1059,6 +1066,9 @@ export async function requestRoute(input: RouteRequestInput) {
       parentPhone,
       parentEmail,
       busCompanyEmail,
+      teacherEmail,
+      coordinatorEmail,
+      frontDeskEmail,
       address,
       emergency,
     }),
@@ -1073,6 +1083,308 @@ export async function requestRoute(input: RouteRequestInput) {
     ),
     sent: [] as string[],
     skipped: [] as string[],
+  };
+}
+
+export async function requestDiscontinueTransportation(input: {
+  studentId: string;
+  reason: string;
+  lastDay: string;
+  trips: Trip[];
+  note?: string;
+  parentPhone?: string;
+  parentPhone2?: string;
+  parentEmail?: string;
+  teacherEmail?: string;
+  busCompanyEmail?: string;
+  coordinatorEmail?: string;
+  frontDeskEmail?: string;
+}) {
+  const user = await getSession();
+  if (!user) return { ok: false as const, error: "Please sign in." };
+  if (!["FRONT_DESK", "COORDINATOR", "ADMINISTRATOR"].includes(user.role)) {
+    return { ok: false as const, error: "You cannot submit this request." };
+  }
+
+  const trips = (input.trips || []).filter(
+    (trip): trip is Trip => trip === "AM" || trip === "PM",
+  );
+  if (!trips.length) {
+    return { ok: false as const, error: "Choose morning, afternoon, or both." };
+  }
+  const reason = input.reason.trim();
+  const lastDay = input.lastDay.trim();
+  const note = input.note?.trim() || "";
+  if (!reason) return { ok: false as const, error: "Choose a reason." };
+  if (!lastDay) {
+    return { ok: false as const, error: "Choose the last day of service." };
+  }
+
+  const loaded = await loadStudent(input.studentId);
+  if (!loaded || loaded.record.schoolId !== user.schoolId) {
+    return { ok: false as const, error: "Student not found." };
+  }
+
+  const parentEmail = usableOpsEmail(input.parentEmail || "");
+  const teacherEmail = usableTeacherEmail(input.teacherEmail || "");
+  const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
+  const coordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
+  const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
+  const parentPhone = input.parentPhone?.trim() || "";
+  const parentPhone2 = input.parentPhone2?.trim() || "";
+  if (!parentSmsNumbers(parentPhone, parentPhone2).length) {
+    return { ok: false as const, error: "Primary 1 phone is required." };
+  }
+  if (!parentEmail) return { ok: false as const, error: "Parent email is required." };
+  if (!teacherEmail) return { ok: false as const, error: "Teacher email is required." };
+  if (!busCompanyEmail) {
+    return { ok: false as const, error: "Bus company email is required." };
+  }
+  if (!coordinatorEmail) {
+    return { ok: false as const, error: "Coordinator email is required." };
+  }
+  if (!frontDeskEmail) {
+    return { ok: false as const, error: "Front Desk email is required." };
+  }
+
+  after(() =>
+    Promise.all([
+      saveSchoolBusCompanyEmail(user.schoolId, busCompanyEmail).catch(
+        () => undefined,
+      ),
+      saveSchoolDeskNotifyEmails(user.schoolId, {
+        coordinatorEmail,
+        frontDeskEmail,
+      }).catch(() => undefined),
+    ]).then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+
+  const student = loaded.effective;
+  student.parentEmail = parentEmail;
+  student.parentPhone = parentPhone || student.parentPhone;
+  student.parentPhone2 = parentPhone2;
+  student.teacherEmail = teacherEmail;
+  const previous = planLine(student, trips);
+  const next = `Discontinue ${trips.join(" + ")} transportation after ${lastDay}`;
+
+  try {
+    await prisma.changeRequest.create({
+      data: {
+        schoolId: user.schoolId,
+        studentId: loaded.record.id,
+        trip: trips.join("+"),
+        source: user.role,
+        title: `Discontinue transportation — ${student.fullName}`,
+        details: [reason, `Last day ${lastDay}`, note, `Entered by ${user.name}.`]
+          .filter(Boolean)
+          .join(" · "),
+        status: "PENDING",
+        busNumber: null,
+        payload: JSON.stringify({
+          kind: "DISCONTINUE",
+          reason,
+          lastDay,
+          trips,
+          note,
+          emails: requestNotifyEmailsPayload({
+            parentEmail,
+            parentPhone,
+            parentPhone2,
+            teacherEmail,
+            busCompanyEmail,
+            coordinatorEmail,
+            frontDeskEmail,
+          }),
+        }),
+        createdById: user.id,
+      },
+    });
+  } catch {
+    return {
+      ok: false as const,
+      error: "Could not save the removal request. Try again.",
+    };
+  }
+
+  scheduleChangeNotify(() =>
+    notifyTransportationChange({
+      user,
+      student,
+      trips,
+      previous,
+      next,
+      when: `Last day ${lastDay}`,
+      note: `${reason}${note ? `. ${note}` : ""}`,
+      waiting: true,
+      parentSms: "ride-request",
+      parentEmail,
+      teacherEmail,
+      busCompanyEmail,
+      notifySchool: true,
+      schoolId: user.schoolId,
+      schoolEmails: [coordinatorEmail, frontDeskEmail].filter(Boolean),
+    }),
+  );
+
+  revalidatePath("/dashboard");
+  revalidatePath("/waiting");
+  revalidatePath("/changes");
+  revalidatePath("/company");
+
+  return {
+    ok: true as const,
+    waiting: true,
+    message: queuedNoticeMessage(
+      true,
+      "Removal is waiting for the bus company. The student record stays on file.",
+    ),
+  };
+}
+
+export async function confirmDiscontinueTransportation(input: {
+  requestId: string;
+  studentId: string;
+}) {
+  const user = await getSession();
+  if (!user) return { ok: false as const, error: "Please sign in." };
+  if (user.role !== "BUS_COMPANY") {
+    return { ok: false as const, error: "The bus company confirms removal." };
+  }
+
+  const request = await prisma.changeRequest.findFirst({
+    where: { id: input.requestId },
+    select: {
+      id: true,
+      schoolId: true,
+      studentId: true,
+      payload: true,
+      status: true,
+    },
+  });
+  if (!request) return { ok: false as const, error: "Request not found." };
+  if (!(await canCompanyAccessSchool(user, request.schoolId))) {
+    return { ok: false as const, error: "That school is not on your list." };
+  }
+  if (request.status !== "PENDING" && request.status !== "NEEDS_CLARIFICATION") {
+    return { ok: false as const, error: "This removal is already confirmed." };
+  }
+
+  const studentId = input.studentId || request.studentId || "";
+  const loaded = await loadStudent(studentId);
+  if (!loaded || loaded.record.schoolId !== request.schoolId) {
+    return { ok: false as const, error: "Student not found." };
+  }
+
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = request.payload ? JSON.parse(request.payload) : {};
+  } catch {
+    payload = {};
+  }
+  const trips = (Array.isArray(payload.trips) ? payload.trips : ["AM", "PM"]).filter(
+    (trip): trip is Trip => trip === "AM" || trip === "PM",
+  );
+  const lastDay = String(payload.lastDay || todayKey());
+  const reason = String(payload.reason || "Transportation discontinued");
+  const note = String(payload.note || "");
+  const emails = parseRequestNotifyEmails(request.payload);
+  const dueNow = lastDay <= todayKey();
+  const leavesSchool = /transfer|withdrawn|left school/i.test(reason);
+
+  if (dueNow) {
+    for (const trip of trips) {
+      const result = await updateTransportation({
+        studentId,
+        trips: [trip],
+        type: "PARENT",
+        destination: "HOME",
+        duration: "PERMANENT",
+        waitingForAssignment: false,
+        reason: `Discontinued: ${reason}`,
+        confirmPermanent: true,
+      });
+      if (!result.ok) return result;
+    }
+    if (leavesSchool) {
+      await prisma.$executeRaw`
+        UPDATE "Student"
+        SET "active" = false, "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ${studentId}
+      `.catch(() => undefined);
+    }
+  } else {
+    await prisma.transportationAssignment
+      .updateMany({
+        where: { studentId, trip: { in: trips } },
+        data: {
+          notes: `Removal scheduled ${lastDay}. ${reason}`,
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  const nextPayload = {
+    ...payload,
+    confirmed: true,
+    removalScheduled: !dueNow,
+    confirmedAt: new Date().toISOString(),
+  };
+  await prisma.changeRequest.update({
+    where: { id: request.id },
+    data: {
+      status: "COMPLETED",
+      companyNote: dueNow
+        ? `Removed · ${reason}`
+        : `Removal scheduled ${lastDay}`,
+      reviewedById: user.id,
+      reviewedAt: new Date(),
+      payload: JSON.stringify(nextPayload),
+    },
+  });
+
+  const student = loaded.effective;
+  student.parentEmail = emails.parentEmail || student.parentEmail;
+  student.parentPhone = emails.parentPhone || student.parentPhone;
+  student.parentPhone2 = emails.parentPhone2 || student.parentPhone2;
+  student.teacherEmail = emails.teacherEmail || student.teacherEmail;
+
+  scheduleChangeNotify(() =>
+    notifyTransportationChange({
+      user,
+      student,
+      trips,
+      previous: planLine(student, trips),
+      next: dueNow
+        ? "Transportation discontinued"
+        : `Removal scheduled ${lastDay}`,
+      when: `Last day ${lastDay}`,
+      note: `${reason}${note ? `. ${note}` : ""}`,
+      waiting: false,
+      parentSms: "discontinued",
+      sendParentSms: Boolean(emails.parentPhone || emails.parentPhone2),
+      parentEmail: emails.parentEmail,
+      teacherEmail: emails.teacherEmail,
+      busCompanyEmail: emails.busCompanyEmail,
+      notifySchool: true,
+      schoolId: request.schoolId,
+      schoolEmails: [emails.coordinatorEmail, emails.frontDeskEmail].filter(
+        Boolean,
+      ),
+    }),
+  );
+
+  revalidatePath("/company");
+  revalidatePath("/changes");
+  revalidatePath("/dashboard");
+
+  return {
+    ok: true as const,
+    message: dueNow
+      ? "Transportation removed. The student record is preserved."
+      : `Removal scheduled for ${lastDay}. Rides stay until that date.`,
   };
 }
 

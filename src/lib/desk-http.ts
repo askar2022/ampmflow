@@ -1,4 +1,21 @@
+import { addDays, format, parseISO, startOfWeek, subWeeks } from "date-fns";
+import { isAimSchool } from "./aim-fleet";
+import {
+  EMPTY_REQUEST_KINDS,
+  type AnalyticsRange,
+  type CoordinatorAnalytics,
+  type RequestKindCounts,
+  type VehicleRiderCount,
+  type WeekBars,
+} from "./analytics";
+import { schoolDayBounds, todayKey } from "./dates";
 import { displayTeacherName, formatAddress, locationFor } from "./format";
+import { onestepGpsConfigured } from "./onestep-gps";
+import {
+  companyFleetForSchool,
+  isNiaSchool,
+  vanNameKey,
+} from "./school-fleet";
 import { supabaseAdmin } from "./supabase-admin";
 import type {
   Destination,
@@ -412,6 +429,14 @@ async function fetchAllSlimStudents(
   return [];
 }
 
+function settleQuery<T>(
+  run: PromiseLike<{ data: T[] | null }>,
+): Promise<T[]> {
+  return Promise.resolve(run)
+    .then((result) => result.data || [])
+    .catch(() => [] as T[]);
+}
+
 async function fetchAssignmentsForIds(ids: string[]): Promise<PlanRow[]> {
   const db = supabaseAdmin();
   if (!db || !ids.length) return [];
@@ -457,26 +482,19 @@ export async function loadDeskOverviewHttp(
     ...new Set(slim.map((row) => row.classroomId).filter(Boolean)),
   ] as string[];
 
-  const settle = <T,>(
-    run: PromiseLike<{ data: T[] | null }>,
-  ): Promise<T[]> =>
-    Promise.resolve(run)
-      .then((result) => result.data || [])
-      .catch(() => [] as T[]);
-
   const [teachers, routes, vehicles, assignments] = await Promise.all([
     classroomIds.length
-      ? settle<{ classroomId: string; name: string }>(
+      ? settleQuery<{ classroomId: string; name: string }>(
           db
             .from("Teacher")
             .select("classroomId, name")
             .in("classroomId", classroomIds),
         )
       : Promise.resolve([] as Array<{ classroomId: string; name: string }>),
-    settle<{ id: string; number: string }>(
+    settleQuery<{ id: string; number: string }>(
       db.from("BusRoute").select("id, number").eq("schoolId", schoolId),
     ),
-    settle<{ id: string; name: string }>(
+    settleQuery<{ id: string; name: string }>(
       db
         .from("TransportVehicle")
         .select("id, name")
@@ -791,52 +809,414 @@ export async function loadSchoolEmailsHttp(schoolId: string) {
   };
 }
 
-export async function loadAnalyticsHttp(schoolId: string, schoolName?: string | null) {
-  const sb = supabaseAdmin();
-  if (!sb) return null;
-  let counted = await sb
-    .from("Student")
-    .select("id", { count: "exact", head: true })
-    .eq("schoolId", schoolId)
-    .eq("active", true);
-  if (counted.error || counted.count === 0) {
-    if (counted.error) {
-      console.error("Supabase analytics count failed", counted.error.message);
+function classifyChangeRequest(title: string, payload: string | null) {
+  try {
+    const parsed = payload ? (JSON.parse(payload) as Record<string, unknown>) : null;
+    const kind = String(parsed?.kind || "").toUpperCase();
+    const destination = String(parsed?.destination || "").toUpperCase();
+    if (kind === "DISCONTINUE") return "discontinue" as const;
+    if (kind === "ROUTE_REQUEST") return "route" as const;
+    if (
+      kind === "DAYCARE" ||
+      destination === "DAYCARE" ||
+      Boolean(parsed?.daycareName)
+    ) {
+      return "daycare" as const;
     }
-    counted = await sb
-      .from("Student")
-      .select("id", { count: "exact", head: true })
-      .eq("schoolId", schoolId);
+    if (
+      kind === "CUSTOM" ||
+      destination === "CUSTOM" ||
+      Boolean(parsed?.customAddress)
+    ) {
+      return "address" as const;
+    }
+  } catch {
+    // Fall through to title matching.
   }
-  if (counted.error) {
-    console.error("Supabase analytics count retry failed", counted.error.message);
-    return null;
+  const blob = `${title} ${payload || ""}`;
+  if (/discontinue|"DISCONTINUE"|student left|removal/i.test(blob)) {
+    return "discontinue" as const;
   }
-  const count = counted.count;
-  const aim = Boolean(schoolName && /aim/i.test(schoolName));
-  const nia = Boolean(schoolName && /nia|nur/i.test(schoolName));
-  return {
-    students: count ?? 0,
-    buses: aim ? 3 : nia ? 2 : 0,
-    vans: aim ? 0 : nia ? 9 : 0,
-    busRiders: 0,
-    vanRiders: 0,
-    busCounts: (aim ? ["Bus 4", "Bus 5", "3rd bus"] : nia ? ["1", "2"] : []).map(
-      (name) => ({ name, riders: 0 }),
+  if (/daycare|"DAYCARE"/i.test(blob)) return "daycare" as const;
+  if (/address change|new address|"CUSTOM"/i.test(blob)) return "address" as const;
+  if (/request for route|new route|ROUTE_REQUEST/i.test(blob)) {
+    return "route" as const;
+  }
+  return "other" as const;
+}
+
+function emptyKinds(): RequestKindCounts {
+  return { ...EMPTY_REQUEST_KINDS };
+}
+
+function bumpKind(counts: RequestKindCounts, kind: ReturnType<typeof classifyChangeRequest>) {
+  counts[kind] += 1;
+}
+
+function busKey(name: string) {
+  return name.replace(/^bus\s+/i, "").trim().toLowerCase();
+}
+
+function vehicleCountsFromMap(
+  rows: Map<string, Set<string>>,
+  fleetNames: string[] | null,
+  keyOf: (name: string) => string,
+): VehicleRiderCount[] {
+  if (fleetNames?.length) {
+    const byKey = new Map<string, number>();
+    for (const [name, riders] of rows) {
+      byKey.set(keyOf(name), riders.size);
+    }
+    return fleetNames.map((name) => ({
+      name,
+      riders: byKey.get(keyOf(name)) || 0,
+    }));
+  }
+  return [...rows.entries()]
+    .map(([name, riders]) => ({ name, riders: riders.size }))
+    .sort(
+      (a, b) =>
+        b.riders - a.riders ||
+        a.name.localeCompare(b.name, undefined, { numeric: true }),
+    );
+}
+
+function weekWindow(offset = 0) {
+  const today = parseISO(todayKey());
+  const start = format(
+    subWeeks(startOfWeek(today, { weekStartsOn: 1 }), offset),
+    "yyyy-MM-dd",
+  );
+  const end = format(addDays(parseISO(start), 6), "yyyy-MM-dd");
+  return { start, end };
+}
+
+export async function loadAnalyticsHttp(
+  schoolId: string,
+  schoolName?: string | null,
+  options: { range?: AnalyticsRange; from?: string; to?: string } = {},
+): Promise<CoordinatorAnalytics | null> {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const aimSchool = isAimSchool(schoolName);
+  const slim = await fetchAllSlimStudents(schoolId);
+  if (!slim) return null;
+
+  const ids = slim.map((row) => row.id);
+  const [routes, vehicles, assignments] = await Promise.all([
+    settleQuery<{ id: string; number: string }>(
+      db.from("BusRoute").select("id, number").eq("schoolId", schoolId),
     ),
-    vanCounts: (nia
-      ? ["Van 1", "Van 2", "Van 3", "Van 4", "Van 5", "Van 6", "Van 7", "Van 8", "Van 9"]
-      : []
-    ).map((name) => ({ name, riders: 0 })),
-    waiting: 0,
-    changesWeek: 0,
-    changesMonth: 0,
-    requestsWeek: 0,
-    requestsMonth: 0,
-    pendingRequests: 0,
-    weekLabel: "",
-    monthLabel: "",
-    weeks: [],
-    aimSchool: aim,
+    settleQuery<{ id: string; name: string }>(
+      db.from("TransportVehicle").select("id, name").eq("schoolId", schoolId),
+    ),
+    fetchAssignmentsForIds(ids),
+  ]);
+
+  const routeById = new Map(routes.map((row) => [row.id, row.number] as const));
+  const vehicleById = new Map(vehicles.map((row) => [row.id, row.name] as const));
+  const assignmentByKey = new Map<string, PlanRow>();
+  for (const row of assignments) {
+    assignmentByKey.set(`${row.studentId}:${row.trip}`, row);
+  }
+
+  const fleet = companyFleetForSchool(schoolName);
+  const busAll = new Map<string, Set<string>>();
+  const vanAll = new Map<string, Set<string>>();
+  const busAm = new Map<string, Set<string>>();
+  const vanAm = new Map<string, Set<string>>();
+  const busPm = new Map<string, Set<string>>();
+  const vanPm = new Map<string, Set<string>>();
+  let busOnly = 0;
+  let vanOnly = 0;
+  let bothRides = 0;
+  let otherRides = 0;
+  let waiting = 0;
+
+  function addRide(
+    map: Map<string, Set<string>>,
+    key: string,
+    studentId: string,
+  ) {
+    if (!key) return;
+    const set = map.get(key) ?? new Set<string>();
+    set.add(studentId);
+    map.set(key, set);
+  }
+
+  function tripRide(student: SlimStudent, trip: "AM" | "PM") {
+    const plan = assignmentByKey.get(`${student.id}:${trip}`);
+    const bus = plan?.busRouteId
+      ? String(routeById.get(plan.busRouteId) || "")
+      : "";
+    const vanNote = vanFromNotes(plan?.notes);
+    const rosterVan = student.vehicleId
+      ? String(vehicleById.get(student.vehicleId) || "")
+      : "";
+    const van = bus ? vanNote : vanNote || rosterVan;
+    const parent = (plan?.type || "").toUpperCase() === "PARENT";
+    return { bus, van, parent };
+  }
+
+  for (const row of slim) {
+    const am = tripRide(row, "AM");
+    const pm = tripRide(row, "PM");
+    if (am.bus) {
+      addRide(busAll, am.bus, row.id);
+      addRide(busAm, am.bus, row.id);
+    }
+    if (pm.bus) {
+      addRide(busAll, pm.bus, row.id);
+      addRide(busPm, pm.bus, row.id);
+    }
+    if (am.van) {
+      addRide(vanAll, am.van, row.id);
+      addRide(vanAm, am.van, row.id);
+    }
+    if (pm.van) {
+      addRide(vanAll, pm.van, row.id);
+      addRide(vanPm, pm.van, row.id);
+    }
+    const hasBus = Boolean(am.bus || pm.bus);
+    const hasVan = Boolean(am.van || pm.van);
+    if (hasBus && hasVan) bothRides += 1;
+    else if (hasBus) busOnly += 1;
+    else if (hasVan) vanOnly += 1;
+    else if (am.parent || pm.parent) otherRides += 1;
+    else waiting += 1;
+  }
+
+  const fleetBuses = fleet?.buses?.length ? [...fleet.buses] : null;
+  const fleetVans = aimSchool
+    ? []
+    : fleet?.vans?.length
+      ? fleet.vans.map((van) => van.name)
+      : null;
+  const busCounts = vehicleCountsFromMap(busAll, fleetBuses, busKey);
+  const vanCounts = aimSchool
+    ? []
+    : vehicleCountsFromMap(vanAll, fleetVans, vanNameKey);
+  const busRiders = busOnly + bothRides;
+  const vanRiders = vanOnly + bothRides;
+  const activeBuses = busCounts.filter((row) => row.riders > 0).length;
+  const activeVans = aimSchool
+    ? 0
+    : vanCounts.filter((row) => row.riders > 0).length;
+
+  const thisWeek = weekWindow(0);
+  const month = {
+    start: `${todayKey().slice(0, 7)}-01`,
+    end: todayKey(),
+  };
+  const thirty = {
+    start: format(addDays(parseISO(todayKey()), -29), "yyyy-MM-dd"),
+    end: todayKey(),
+  };
+  const rangeKey: AnalyticsRange = options.range || "month";
+  let selected =
+    rangeKey === "week"
+      ? thisWeek
+      : rangeKey === "30d"
+        ? thirty
+        : rangeKey === "custom"
+          ? {
+              start: (options.from || month.start).slice(0, 10),
+              end: (options.to || month.end).slice(0, 10),
+            }
+          : month;
+  if (selected.start > selected.end) {
+    selected = { start: selected.end, end: selected.start };
+  }
+  const weekWindows = [3, 2, 1, 0].map((offset) => weekWindow(offset));
+  const historyStart =
+    selected.start < weekWindows[0].start ? selected.start : weekWindows[0].start;
+  const historyEnd =
+    selected.end > weekWindows[3].end ? selected.end : weekWindows[3].end;
+  const bounds = schoolDayBounds(historyStart, historyEnd);
+
+  type RequestRow = {
+    title: string | null;
+    payload: string | null;
+    status: string | null;
+    createdAt: string | null;
+    reviewedAt: string | null;
+  };
+  const [requestResult, pendingResult] = await Promise.all([
+    db
+      .from("ChangeRequest")
+      .select("title, payload, status, createdAt, reviewedAt")
+      .eq("schoolId", schoolId)
+      .gte("createdAt", bounds.start.toISOString())
+      .lte("createdAt", bounds.end.toISOString()),
+    db
+      .from("ChangeRequest")
+      .select("createdAt, status")
+      .eq("schoolId", schoolId)
+      .in("status", ["PENDING", "NEEDS_CLARIFICATION"]),
+  ]);
+  if (requestResult.error) {
+    console.error(
+      "Supabase analytics requests failed",
+      requestResult.error.message,
+    );
+  }
+  if (pendingResult.error) {
+    console.error(
+      "Supabase analytics pending failed",
+      pendingResult.error.message,
+    );
+  }
+  const requests = (requestResult.data || []) as RequestRow[];
+  const pendingRows = (pendingResult.data || []) as Array<{
+    createdAt: string | null;
+    status: string | null;
+  }>;
+
+  function inRange(iso: string | null, start: string, end: string) {
+    if (!iso) return false;
+    const key = iso.slice(0, 10);
+    return key >= start && key <= end;
+  }
+
+  const kindsRange = emptyKinds();
+  const kindsWeek = emptyKinds();
+  const kindsMonth = emptyKinds();
+  let completedRange = 0;
+  const pendingRequests = pendingRows.length;
+  let oldestPending: string | null = null;
+  for (const row of pendingRows) {
+    const created = row.createdAt || "";
+    if (created && (!oldestPending || created < oldestPending)) {
+      oldestPending = created;
+    }
+  }
+  const completionMinutes: number[] = [];
+  const weekBuckets = new Map<string, WeekBars>();
+  for (const window of weekWindows) {
+    weekBuckets.set(window.start, {
+      ...window,
+      label: format(parseISO(window.start), "MMM d"),
+      changes: 0,
+      requests: 0,
+      route: 0,
+      daycare: 0,
+      address: 0,
+      discontinue: 0,
+      completed: 0,
+      pending: 0,
+    });
+  }
+
+  for (const row of requests) {
+    const kind = classifyChangeRequest(row.title || "", row.payload);
+    const created = row.createdAt || "";
+    const status = (row.status || "").toUpperCase();
+    const pending = status === "PENDING" || status === "NEEDS_CLARIFICATION";
+    if (inRange(created, selected.start, selected.end)) {
+      bumpKind(kindsRange, kind);
+      if (status === "COMPLETED") {
+        completedRange += 1;
+        if (row.reviewedAt && row.createdAt) {
+          const minutes =
+            (new Date(row.reviewedAt).getTime() -
+              new Date(row.createdAt).getTime()) /
+            60000;
+          if (Number.isFinite(minutes) && minutes >= 0) {
+            completionMinutes.push(minutes);
+          }
+        }
+      }
+    }
+    if (inRange(created, thisWeek.start, thisWeek.end)) bumpKind(kindsWeek, kind);
+    if (inRange(created, month.start, month.end)) bumpKind(kindsMonth, kind);
+    const day = created.slice(0, 10);
+    if (!day) continue;
+    const weekStart = format(
+      startOfWeek(parseISO(day), { weekStartsOn: 1 }),
+      "yyyy-MM-dd",
+    );
+    const bucket = weekBuckets.get(weekStart);
+    if (!bucket) continue;
+    if (kind === "route") {
+      bucket.route += 1;
+      bucket.requests += 1;
+    } else if (kind === "daycare") {
+      bucket.daycare += 1;
+      bucket.changes += 1;
+    } else if (kind === "address") {
+      bucket.address += 1;
+      bucket.changes += 1;
+    } else if (kind === "discontinue") {
+      bucket.discontinue += 1;
+      bucket.changes += 1;
+    } else {
+      bucket.changes += 1;
+    }
+    if (status === "COMPLETED") bucket.completed += 1;
+    if (pending) bucket.pending += 1;
+  }
+
+  const totalRequestsRange =
+    kindsRange.route +
+    kindsRange.daycare +
+    kindsRange.address +
+    kindsRange.discontinue +
+    kindsRange.other;
+  const completionRate = totalRequestsRange
+    ? Math.round((completedRange / totalRequestsRange) * 1000) / 10
+    : 0;
+  const avgCompletionMinutes = completionMinutes.length
+    ? Math.round(
+        completionMinutes.reduce((sum, value) => sum + value, 0) /
+          completionMinutes.length,
+      )
+    : null;
+  const oldestPendingHours = oldestPending
+    ? Math.max(
+        0,
+        Math.round(
+          (Date.now() - new Date(oldestPending).getTime()) / 3600000,
+        ),
+      )
+    : null;
+
+  return {
+    students: slim.length,
+    buses: activeBuses,
+    vans: activeVans,
+    busRiders,
+    vanRiders: aimSchool ? 0 : vanRiders,
+    busOnly,
+    vanOnly: aimSchool ? 0 : vanOnly,
+    bothRides: aimSchool ? 0 : bothRides,
+    otherRides,
+    busCounts,
+    vanCounts: aimSchool ? [] : vanCounts,
+    busCountsAm: vehicleCountsFromMap(busAm, fleetBuses, busKey),
+    vanCountsAm: aimSchool
+      ? []
+      : vehicleCountsFromMap(vanAm, fleetVans, vanNameKey),
+    busCountsPm: vehicleCountsFromMap(busPm, fleetBuses, busKey),
+    vanCountsPm: aimSchool
+      ? []
+      : vehicleCountsFromMap(vanPm, fleetVans, vanNameKey),
+    waiting,
+    changesWeek: kindsWeek.daycare + kindsWeek.address + kindsWeek.other,
+    changesMonth: kindsMonth.daycare + kindsMonth.address + kindsMonth.other,
+    requestsWeek: kindsWeek.route,
+    requestsMonth: kindsMonth.route,
+    pendingRequests,
+    completedRange,
+    totalRequestsRange,
+    completionRate,
+    avgCompletionMinutes,
+    oldestPendingHours,
+    requestKindsRange: kindsRange,
+    weekLabel: `${format(parseISO(thisWeek.start), "MMM d")} – ${format(parseISO(thisWeek.end), "MMM d")}`,
+    monthLabel: format(parseISO(month.start), "MMMM yyyy"),
+    rangeLabel: `${format(parseISO(selected.start), "MMM d")} – ${format(parseISO(selected.end), "MMM d")}`,
+    weeks: weekWindows.map((window) => weekBuckets.get(window.start)!),
+    aimSchool,
+    gpsConnected: !isNiaSchool(schoolName) && onestepGpsConfigured(),
   };
 }

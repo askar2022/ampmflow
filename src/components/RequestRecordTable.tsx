@@ -10,6 +10,7 @@ import {
   FileText,
   MapPin,
   Search,
+  UserMinus,
 } from "lucide-react";
 import type { SchoolOpenRequestView } from "@/lib/school-open-requests";
 
@@ -51,6 +52,10 @@ function gradeLabel(grade: string) {
 
 function isDaycareKind(kind?: string) {
   return /daycare/i.test(kind || "");
+}
+
+function isDiscontinueKind(kind?: string) {
+  return /discontinue|removal/i.test(kind || "");
 }
 
 function ViewRequestButton({
@@ -358,6 +363,7 @@ export function RequestRecordTable({
                 visible.map((row) => {
                   const { date, time } = splitDateTime(row.requestDate);
                   const daycare = isDaycareKind(row.kind || row.request);
+                  const discontinue = isDiscontinueKind(row.kind || row.request);
                   const detail = requestDetail(row);
                   return (
                     <tr
@@ -405,12 +411,16 @@ export function RequestRecordTable({
                         <div className="flex items-start gap-2">
                           <span
                             className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
-                              daycare
-                                ? "bg-emerald-100 text-emerald-600"
-                                : "bg-amber-100 text-amber-600"
+                              discontinue
+                                ? "bg-amber-100 text-amber-700"
+                                : daycare
+                                  ? "bg-emerald-100 text-emerald-600"
+                                  : "bg-amber-100 text-amber-600"
                             }`}
                           >
-                            {daycare ? (
+                            {discontinue ? (
+                              <UserMinus className="h-3.5 w-3.5" strokeWidth={2.2} />
+                            ) : daycare ? (
                               <Bus className="h-3.5 w-3.5" strokeWidth={2.2} />
                             ) : (
                               <MapPin

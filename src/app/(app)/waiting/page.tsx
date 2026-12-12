@@ -21,6 +21,13 @@ export default async function WaitingPage({
   if (kind === "address") {
     redirect(student ? `/waiting/address?student=${encodeURIComponent(student)}` : "/waiting/address");
   }
+  if (kind === "discontinue" || kind === "leave" || kind === "removal") {
+    redirect(
+      student
+        ? `/waiting/discontinue?student=${encodeURIComponent(student)}`
+        : "/waiting/discontinue",
+    );
+  }
 
   return <RequestHub />;
 }
