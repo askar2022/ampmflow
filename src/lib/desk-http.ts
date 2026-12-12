@@ -331,6 +331,322 @@ export async function loadDeskStudentsHttp(
   return { students, studentVanId, total: students.length };
 }
 
+export type DeskViewFilter =
+  | "all"
+  | "assigned"
+  | "unassigned"
+  | "buses"
+  | "vans";
+
+export type DeskRideOption = { value: string; label: string };
+
+export type DeskOverview = {
+  totalStudents: number;
+  activeBuses: number;
+  activeVans: number;
+  assigned: number;
+  unassigned: number;
+  grades: string[];
+  teachers: string[];
+  rides: DeskRideOption[];
+  pageIds: string[];
+  matchTotal: number;
+};
+
+type SlimStudent = {
+  id: string;
+  studentId?: string;
+  firstName?: string;
+  lastName?: string;
+  grade?: string;
+  classroomId?: string | null;
+  vehicleId?: string | null;
+};
+
+const SLIM_PAGE = 9999;
+const IN_CHUNK = 200;
+
+function vanFromNotes(notes?: string | null) {
+  return notes?.match(/Van\s+[A-Za-z0-9-]+/i)?.[0] || "";
+}
+
+function gradeRankValue(grade: string) {
+  const value = grade.trim().toLowerCase();
+  if (value.startsWith("k")) return 0;
+  const number = Number.parseInt(value.replace(/\D/g, ""), 10);
+  return Number.isFinite(number) ? number : 99;
+}
+
+async function fetchAllSlimStudents(
+  schoolId: string,
+): Promise<SlimStudent[] | null> {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const columnSets = [
+    "id, studentId, firstName, lastName, grade, classroomId, vehicleId",
+    "id, studentId, firstName, lastName, grade, classroomId",
+    "id, firstName, lastName, grade, classroomId",
+  ];
+  for (const columns of columnSets) {
+    for (const useActive of [true, false]) {
+      let list = db
+        .from("Student")
+        .select(columns)
+        .eq("schoolId", schoolId)
+        .order("lastName", { ascending: true })
+        .range(0, SLIM_PAGE - 1);
+      if (useActive) list = list.eq("active", true);
+      const { data, error } = await list;
+      if (error) {
+        console.error(
+          "Supabase slim roster failed",
+          useActive ? "active" : "all",
+          error.message,
+        );
+        break;
+      }
+      const rows = (data || []) as unknown as SlimStudent[];
+      if (rows.length || !useActive) return rows;
+    }
+  }
+  return [];
+}
+
+async function fetchAssignmentsForIds(ids: string[]): Promise<PlanRow[]> {
+  const db = supabaseAdmin();
+  if (!db || !ids.length) return [];
+  const out: PlanRow[] = [];
+  for (let i = 0; i < ids.length; i += IN_CHUNK) {
+    const chunk = ids.slice(i, i + IN_CHUNK);
+    const { data, error } = await db
+      .from("TransportationAssignment")
+      .select(
+        "studentId, trip, type, destination, waitingForAssignment, notes, busRouteId, daycareId",
+      )
+      .in("studentId", chunk);
+    if (error) {
+      console.error("Supabase desk assignments failed", error.message);
+      continue;
+    }
+    out.push(...((data || []) as unknown as PlanRow[]));
+  }
+  return out;
+}
+
+/** School-wide counts plus paged ids. Slim rows only — no addresses or emails. */
+export async function loadDeskOverviewHttp(
+  schoolId: string,
+  options: {
+    query?: string;
+    grade?: string;
+    teacher?: string;
+    ride?: string;
+    view?: DeskViewFilter;
+    take?: number;
+    skip?: number;
+  } = {},
+): Promise<DeskOverview | null> {
+  const db = supabaseAdmin();
+  if (!db) return null;
+
+  const slim = await fetchAllSlimStudents(schoolId);
+  if (!slim) return null;
+
+  const ids = slim.map((row) => row.id);
+  const classroomIds = [
+    ...new Set(slim.map((row) => row.classroomId).filter(Boolean)),
+  ] as string[];
+
+  const settle = <T,>(
+    run: PromiseLike<{ data: T[] | null }>,
+  ): Promise<T[]> =>
+    Promise.resolve(run)
+      .then((result) => result.data || [])
+      .catch(() => [] as T[]);
+
+  const [teachers, routes, vehicles, assignments] = await Promise.all([
+    classroomIds.length
+      ? settle<{ classroomId: string; name: string }>(
+          db
+            .from("Teacher")
+            .select("classroomId, name")
+            .in("classroomId", classroomIds),
+        )
+      : Promise.resolve([] as Array<{ classroomId: string; name: string }>),
+    settle<{ id: string; number: string }>(
+      db.from("BusRoute").select("id, number").eq("schoolId", schoolId),
+    ),
+    settle<{ id: string; name: string }>(
+      db
+        .from("TransportVehicle")
+        .select("id, name")
+        .eq("schoolId", schoolId)
+        .order("name", { ascending: true }),
+    ),
+    fetchAssignmentsForIds(ids),
+  ]);
+
+  const teacherByClass = new Map<string, string>();
+  for (const row of teachers) {
+    const name = displayTeacherName(row.name);
+    if (!teacherByClass.has(row.classroomId)) {
+      teacherByClass.set(row.classroomId, name);
+    }
+  }
+  const routeById = new Map(routes.map((row) => [row.id, row.number] as const));
+  const vehicleById = new Map(vehicles.map((row) => [row.id, row.name] as const));
+  const assignmentByKey = new Map<string, PlanRow>();
+  for (const row of assignments) {
+    assignmentByKey.set(`${row.studentId}:${row.trip}`, row);
+  }
+
+  const busUsed = new Set<string>();
+  const vanUsed = new Set<string>();
+  const rideMap = new Map<string, DeskRideOption>();
+  let assigned = 0;
+
+  type RideInfo = {
+    buses: string[];
+    vans: string[];
+    vanIds: string[];
+    hasRide: boolean;
+    waiting: boolean;
+    teacher: string;
+  };
+
+  const infoById = new Map<string, RideInfo>();
+  for (const row of slim) {
+    const am = assignmentByKey.get(`${row.id}:AM`);
+    const pm = assignmentByKey.get(`${row.id}:PM`);
+    const busAm = am?.busRouteId ? routeById.get(am.busRouteId) || "" : "";
+    const busPm = pm?.busRouteId ? routeById.get(pm.busRouteId) || "" : "";
+    const vanAm = vanFromNotes(am?.notes);
+    const vanPm = vanFromNotes(pm?.notes);
+    const vanName = row.vehicleId ? vehicleById.get(row.vehicleId) || "" : "";
+    const buses = [...new Set([busAm, busPm].filter(Boolean))];
+    const vans = [
+      ...new Set([vanName, vanAm, vanPm].filter(Boolean)),
+    ];
+    const vanIds = row.vehicleId ? [row.vehicleId] : [];
+    const waiting = Boolean(
+      am?.waitingForAssignment || pm?.waitingForAssignment,
+    );
+    const hasRide = Boolean(buses.length || vans.length || vanIds.length);
+    if (hasRide) assigned += 1;
+    for (const bus of buses) {
+      busUsed.add(bus);
+      const label = /^3rd/i.test(bus) ? "3rd bus" : `Bus ${bus}`;
+      rideMap.set(`bus:${bus}`, { value: `bus:${bus}`, label });
+    }
+    if (row.vehicleId && vanName) {
+      vanUsed.add(row.vehicleId);
+      rideMap.set(`van:${row.vehicleId}`, {
+        value: `van:${row.vehicleId}`,
+        label: vanName,
+      });
+    } else {
+      for (const van of vans) {
+        vanUsed.add(van.toLowerCase());
+        const key = `ride:van:${van.toLowerCase()}`;
+        rideMap.set(key, { value: key, label: van });
+      }
+    }
+    infoById.set(row.id, {
+      buses,
+      vans: vans.map((item) => item.toLowerCase()),
+      vanIds,
+      hasRide,
+      waiting: waiting && !hasRide,
+      teacher: row.classroomId
+        ? teacherByClass.get(row.classroomId) || "Unassigned"
+        : "Unassigned",
+    });
+  }
+
+  const routeNumbers = [
+    ...new Set(routes.map((row) => row.number).filter(Boolean)),
+  ];
+  const activeBuses = busUsed.size || routeNumbers.length;
+  const activeVans = vanUsed.size || vehicles.length;
+  const totalStudents = slim.length;
+  const unassigned = Math.max(0, totalStudents - assigned);
+
+  const grades = [
+    ...new Set(slim.map((row) => row.grade || "—").filter(Boolean)),
+  ].sort((a, b) => gradeRankValue(a) - gradeRankValue(b) || a.localeCompare(b));
+  const teacherNames = [
+    ...new Set([...infoById.values()].map((item) => item.teacher)),
+  ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  const rides = [...rideMap.values()].sort((a, b) =>
+    a.label.localeCompare(b.label, undefined, {
+      numeric: true,
+      sensitivity: "base",
+    }),
+  );
+
+  const needle = (options.query || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const tokens = needle.split(" ").filter(Boolean);
+  const grade = (options.grade || "").trim();
+  const teacher = (options.teacher || "").trim();
+  const ride = (options.ride || "").trim();
+  const view = options.view || "all";
+
+  const matched = slim.filter((row) => {
+    const info = infoById.get(row.id);
+    if (!info) return false;
+    if (grade && (row.grade || "—") !== grade) return false;
+    if (teacher && info.teacher !== teacher) return false;
+    if (view === "assigned" && !info.hasRide) return false;
+    if (view === "unassigned" && info.hasRide) return false;
+    if (view === "buses" && !info.buses.length) return false;
+    if (view === "vans" && !info.vans.length && !info.vanIds.length) return false;
+    if (ride === "none" && info.hasRide) return false;
+    if (ride === "waiting" && !info.waiting) return false;
+    if (ride.startsWith("bus:")) {
+      const wanted = ride.slice(4);
+      if (!info.buses.some((bus) => bus.toLowerCase() === wanted.toLowerCase())) {
+        return false;
+      }
+    } else if (ride.startsWith("van:")) {
+      if (!info.vanIds.includes(ride.slice(4))) return false;
+    } else if (ride.startsWith("ride:van:")) {
+      const wanted = ride.slice("ride:van:".length);
+      if (!info.vans.includes(wanted)) return false;
+    } else if (ride && ride !== "none" && ride !== "waiting") {
+      return false;
+    }
+    if (!needle) return true;
+    const hay = [
+      row.firstName,
+      row.lastName,
+      `${row.firstName || ""} ${row.lastName || ""}`,
+      row.studentId,
+      row.grade,
+      info.teacher,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle) || tokens.every((part) => hay.includes(part));
+  });
+
+  const take = Math.max(1, options.take ?? 20);
+  const skip = Math.max(0, options.skip ?? 0);
+  const pageIds = matched.slice(skip, skip + take).map((row) => row.id);
+
+  return {
+    totalStudents,
+    activeBuses,
+    activeVans,
+    assigned,
+    unassigned,
+    grades,
+    teachers: teacherNames,
+    rides,
+    pageIds,
+    matchTotal: matched.length,
+  };
+}
+
 export async function loadRosterListHttp(
   schoolId: string,
   options: { query?: string; take?: number; skip?: number } = {},
