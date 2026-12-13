@@ -11,6 +11,7 @@ import {
 } from "./desk-http";
 import { formatAddress } from "./format";
 import { companyFleetForSchool, vanNameKey } from "./school-fleet";
+import { familyPhones, printRowsForTrip } from "./roster-print";
 import { isSpedNotes } from "./sped";
 import { supabaseAdmin } from "./supabase-admin";
 import type { EffectiveStudent } from "./types";
@@ -539,23 +540,34 @@ export function parseVehicleKey(raw?: string | null): {
 }
 
 export function rosterText(detail: VehicleRosterDetail, trip: "AM" | "PM" | "BOTH") {
-  const rows =
-    trip === "BOTH"
-      ? detail.students
-      : detail.students.filter((row) => (trip === "AM" ? row.am : row.pm));
+  const morning = printRowsForTrip(detail.students, "AM");
+  const afternoon = printRowsForTrip(detail.students, "PM");
+  const rows = trip === "BOTH" ? [...new Map([...morning, ...afternoon].map((row) => [row.id, row])).values()] : trip === "AM" ? morning : afternoon;
   const title =
     trip === "BOTH"
       ? `${detail.vehicle.name} roster`
       : `${detail.vehicle.name} — ${trip === "AM" ? "Morning" : "Afternoon"} roster`;
+  const header =
+    trip === "AM"
+      ? "Student  |  Grade  |  Parent  |  Family phone  |  Pickup"
+      : trip === "PM"
+        ? "Student  |  Grade  |  Parent  |  Family phone  |  Drop-off  |  Daycare"
+        : "Student  |  Grade  |  Parent  |  Family phone  |  Pickup  |  Drop-off  |  Daycare";
   const lines = [
     title,
     `${rows.length} student${rows.length === 1 ? "" : "s"}`,
     "",
-    "Student  |  Grade  |  Parent  |  Phone  |  Pickup / drop-off",
-    ...rows.map(
-      (row) =>
-        `${row.name}  |  ${row.grade}  |  ${row.parentName}  |  ${[row.parentPhone, row.parentPhone2].filter(Boolean).join(" / ") || "—"}  |  ${trip === "PM" ? row.pmDropoff : row.amPickup}`,
-    ),
+    header,
+    ...rows.map((row) => {
+      const phones = familyPhones(row.parentPhone, row.parentPhone2).join(" / ") || "—";
+      if (trip === "AM") {
+        return `${row.name}  |  ${row.grade}  |  ${row.parentName}  |  ${phones}  |  ${row.amPickup}`;
+      }
+      if (trip === "PM") {
+        return `${row.name}  |  ${row.grade}  |  ${row.parentName}  |  ${phones}  |  ${row.pmDropoff}  |  ${row.daycareName || "—"}`;
+      }
+      return `${row.name}  |  ${row.grade}  |  ${row.parentName}  |  ${phones}  |  ${row.amPickup}  |  ${row.pmDropoff}  |  ${row.daycareName || "—"}`;
+    }),
   ];
   return { title, rows, text: lines.join("\n") };
 }

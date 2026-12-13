@@ -5,9 +5,11 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { isDatabaseConfigured, prisma } from "@/lib/prisma";
 import {
+  archiveStudentHttp,
   loadStudentNotesHttp,
   updateStudentNotesHttp,
 } from "@/lib/desk-http";
+import { leavesSchoolReason } from "@/lib/leave-school";
 import { withSpedTag } from "@/lib/sped";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getSession } from "@/lib/auth";
@@ -673,6 +675,19 @@ export async function saveReceptionStudentInfo(input: {
   return { ok: true as const, message: "Student info saved." };
 }
 
+async function archiveStudentRecord(schoolId: string, studentId: string) {
+  const saved = await archiveStudentHttp(schoolId, studentId);
+  if (saved) return true;
+  if (supabaseAdmin() || !isDatabaseConfigured()) return false;
+  const updated = await prisma.student
+    .updateMany({
+      where: { id: studentId, schoolId },
+      data: { active: false, vehicleId: null },
+    })
+    .catch(() => null);
+  return Boolean(updated?.count);
+}
+
 export async function saveStudentSped(input: {
   studentId: string;
   sped: boolean;
@@ -1272,6 +1287,7 @@ export async function requestDiscontinueTransportation(input: {
           lastDay,
           trips,
           note,
+          leaveSchool: leavesSchoolReason(reason),
           emails: requestNotifyEmailsPayload({
             parentEmail,
             parentPhone,
@@ -1312,17 +1328,26 @@ export async function requestDiscontinueTransportation(input: {
     }),
   );
 
+  const leaveSchool = leavesSchoolReason(reason);
+  if (leaveSchool) {
+    await archiveStudentRecord(user.schoolId, loaded.record.id);
+  }
+
   revalidatePath("/dashboard");
   revalidatePath("/waiting");
   revalidatePath("/changes");
   revalidatePath("/company");
+  revalidatePath("/buses");
+  revalidatePath("/print");
 
   return {
     ok: true as const,
     waiting: true,
     message: queuedNoticeMessage(
       true,
-      "Removal is waiting for the bus company. The student record stays on file.",
+      leaveSchool
+        ? "Student is in Archive, not deleted. Bus or van removal is waiting for the bus company."
+        : "Removal is waiting for the bus company. The student record stays on file.",
     ),
   };
 }
@@ -1375,7 +1400,8 @@ export async function confirmDiscontinueTransportation(input: {
   const note = String(payload.note || "");
   const emails = parseRequestNotifyEmails(request.payload);
   const dueNow = lastDay <= todayKey();
-  const leavesSchool = /transfer|withdrawn|left school/i.test(reason);
+  const leaveSchool =
+    payload.leaveSchool === true || leavesSchoolReason(reason);
 
   if (dueNow) {
     for (const trip of trips) {
@@ -1391,12 +1417,8 @@ export async function confirmDiscontinueTransportation(input: {
       });
       if (!result.ok) return result;
     }
-    if (leavesSchool) {
-      await prisma.$executeRaw`
-        UPDATE "Student"
-        SET "active" = false, "updatedAt" = CURRENT_TIMESTAMP
-        WHERE "id" = ${studentId}
-      `.catch(() => undefined);
+    if (leaveSchool) {
+      await archiveStudentRecord(request.schoolId, studentId);
     }
   } else {
     await prisma.transportationAssignment

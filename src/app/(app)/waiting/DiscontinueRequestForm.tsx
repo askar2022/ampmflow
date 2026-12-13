@@ -17,6 +17,7 @@ import {
   fieldClass,
   type NotifyDraft,
 } from "@/components/RequestWizard";
+import { leavesSchoolReason } from "@/lib/leave-school";
 import type { Trip } from "@/lib/types";
 
 const STEPS = ["Select student", "Reason & last service date", "Review & submit"];
@@ -71,7 +72,10 @@ export function DiscontinueRequestForm({
     if (initialStudentId) {
       loadWaitingStudent(initialStudentId)
         .then((row) => {
-          if (!cancelled && row) choose(row);
+          if (!cancelled && row) {
+          choose(row);
+          setStep(2);
+        }
         })
         .catch(() => undefined);
     }
@@ -185,8 +189,9 @@ export function DiscontinueRequestForm({
           Discontinue transportation
         </h1>
         <p className="mt-2 max-w-2xl text-muted">
-          Request removal from bus or van service. The student record stays.
-          Transportation is removed only after the bus company confirms.
+          Request removal from bus or van service. If the student left school,
+          they move to Archive (never deleted) and the bus or van comes off
+          after the bus company confirms.
         </p>
       </div>
 
@@ -299,9 +304,9 @@ export function DiscontinueRequestForm({
               />
             </label>
             <p className="text-sm text-muted">
-              Historical records stay on file. Removal is tracked until the bus
-              company confirms. A student who only stops riding remains on the
-              school roster.
+              {leavesSchoolReason(reason)
+                ? "This student will move to Archive now. They are not deleted. Bus or van is removed after the bus company confirms."
+                : "The student stays on the school roster. Bus or van is removed after the bus company confirms."}
             </p>
           </div>
         ) : null}
@@ -331,8 +336,9 @@ export function DiscontinueRequestForm({
               ))}
             </dl>
             <p className="text-sm text-muted">
-              {tripLabel} transportation will be submitted to the bus company.
-              The student is not deleted.
+              {leavesSchoolReason(reason)
+                ? `${tripLabel} will be submitted to the bus company. The student goes to Archive and is never deleted.`
+                : `${tripLabel} transportation will be submitted to the bus company. The student is not deleted.`}
             </p>
             <NotificationRecipients value={notify} onChange={setNotify} />
           </div>

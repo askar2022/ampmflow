@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { emailDriverList } from "@/app/actions/ridership";
+import { familyPhones, printRowsForTrip, studentHasDaycare } from "@/lib/roster-print";
 import type {
   VehicleRosterCard,
   VehicleRosterDetail,
@@ -74,12 +75,10 @@ const FIELD_LABELS: Array<[keyof PrintFields, string]> = [
   ["grade", "Grade"],
   ["teacher", "Teacher"],
   ["parent", "Parent / guardian"],
-  ["phone", "Primary phone"],
-  ["phone2", "Secondary phone"],
-  ["pickup", "Pickup address"],
-  ["dropoff", "Drop-off address"],
-  ["daycare", "Daycare schedule"],
-  ["checkbox", "Driver attendance checkbox"],
+  ["phone", "Family phone"],
+  ["pickup", "Morning pickup"],
+  ["dropoff", "Afternoon drop-off"],
+  ["daycare", "Daycare (afternoon)"],
 ];
 
 export function VehicleRosters({
@@ -91,7 +90,6 @@ export function VehicleRosters({
   printAll,
   basePath,
   extraParams,
-  viewOnly = false,
   showContacts = true,
 }: {
   overview: VehicleRosterOverview;
@@ -102,7 +100,6 @@ export function VehicleRosters({
   printAll: boolean;
   basePath: string;
   extraParams?: Record<string, string>;
-  viewOnly?: boolean;
   showContacts?: boolean;
 }) {
   const router = useRouter();
@@ -163,8 +160,8 @@ export function VehicleRosters({
   }
 
   const rows = (detail?.students || []).filter((row) => {
-    if (trip === "AM" && !row.am) return false;
-    if (trip === "PM" && !row.pm) return false;
+    if (trip === "AM" && !printRowsForTrip([row], "AM").length) return false;
+    if (trip === "PM" && !printRowsForTrip([row], "PM").length) return false;
     if (grade && row.grade !== grade) return false;
     return true;
   });
@@ -367,7 +364,6 @@ export function VehicleRosters({
             grade={grade}
             grades={grades}
             showContacts={showContacts}
-            viewOnly={viewOnly}
             onBack={() => go({ date })}
             onTrip={setTrip}
             onGrade={setGrade}
@@ -465,7 +461,8 @@ export function VehicleRosters({
             ))}
           </div>
           <p className="mt-3 text-xs text-muted">
-            {selectedCount} field{selectedCount === 1 ? "" : "s"} selected
+            Morning prints pickup only. Afternoon prints drop-off and daycare.
+            {` ${selectedCount} field${selectedCount === 1 ? "" : "s"} selected.`}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button
@@ -545,7 +542,7 @@ export function VehicleRosters({
         ) : null}
       </div>
 
-      {emailOpen && detail && !viewOnly ? (
+      {emailOpen && detail ? (
         <div className="no-print fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/45 p-4">
           <div className="mt-10 w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
             <div className="flex items-start justify-between gap-3">
@@ -625,6 +622,7 @@ export function VehicleRosters({
                       van: detail.vehicle.kind === "van" ? detail.vehicle.id : undefined,
                       trip: printTrip,
                       date,
+                      schoolId: extraParams?.school,
                     });
                     setEmailMessage(
                       result.ok
@@ -713,7 +711,6 @@ function SelectedRoster({
   grade,
   grades,
   showContacts,
-  viewOnly,
   onBack,
   onTrip,
   onGrade,
@@ -728,7 +725,6 @@ function SelectedRoster({
   grade: string;
   grades: string[];
   showContacts: boolean;
-  viewOnly: boolean;
   onBack: () => void;
   onTrip: (value: TripFilter) => void;
   onGrade: (value: string) => void;
@@ -767,16 +763,14 @@ function SelectedRoster({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {viewOnly ? null : (
-            <button
-              type="button"
-              onClick={onEmail}
-              className="inline-flex items-center gap-2 rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white"
-            >
-              <Mail className="h-4 w-4" />
-              Email Driver
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onEmail}
+            className="inline-flex items-center gap-2 rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white"
+          >
+            <Mail className="h-4 w-4" />
+            Email Driver
+          </button>
           <button
             type="button"
             onClick={onPrint}
@@ -849,12 +843,15 @@ function SelectedRoster({
               {showContacts ? (
                 <>
                   <th className="py-2 pr-3 font-bold">Parent / guardian</th>
-                  <th className="py-2 pr-3 font-bold">Phone</th>
+                  <th className="py-2 pr-3 font-bold">Family phone</th>
                 </>
               ) : null}
               <th className="py-2 pr-3 font-bold">AM</th>
               <th className="py-2 pr-3 font-bold">PM</th>
-              <th className="py-2 font-bold">Pickup / drop-off</th>
+              <th className="py-2 pr-3 font-bold">
+                {trip === "PM" ? "Drop-off" : trip === "AM" ? "Pickup" : "Pickup / drop-off"}
+              </th>
+              <th className="py-2 font-bold">Daycare</th>
             </tr>
           </thead>
           <tbody>
@@ -876,30 +873,33 @@ function SelectedRoster({
                   <>
                     <td className="py-2 pr-3">{row.parentName}</td>
                     <td className="py-2 pr-3">
-                      {row.parentPhone ? (
-                        <a
-                          href={phoneHref(row.parentPhone)}
-                          className="font-semibold text-navy underline-offset-2 hover:underline"
-                        >
-                          {row.parentPhone}
-                        </a>
-                      ) : (
-                        "—"
-                      )}
-                      {row.parentPhone2 ? (
-                        <span className="mt-0.5 block">{row.parentPhone2}</span>
-                      ) : null}
+                      {familyPhones(row.parentPhone, row.parentPhone2).length
+                        ? familyPhones(row.parentPhone, row.parentPhone2).map((phone) => (
+                            <a
+                              key={phone}
+                              href={phoneHref(phone)}
+                              className="block font-semibold text-navy underline-offset-2 hover:underline"
+                            >
+                              {phone}
+                            </a>
+                          ))
+                        : "—"}
                     </td>
                   </>
                 ) : null}
                 <td className="py-2 pr-3">{row.am ? "✓" : ""}</td>
                 <td className="py-2 pr-3">{row.pm ? "✓" : ""}</td>
+                <td className="py-2 pr-3 text-muted">
+                  {trip === "PM"
+                    ? row.pmDropoff
+                    : trip === "AM"
+                      ? row.amPickup
+                      : [row.amPickup, row.pmDropoff]
+                          .filter((item, index, list) => item && list.indexOf(item) === index)
+                          .join(" · ")}
+                </td>
                 <td className="py-2 text-muted">
-                  {row.amPickup}
-                  {row.pmDropoff && row.pmDropoff !== row.amPickup
-                    ? ` · ${row.pmDropoff}`
-                    : ""}
-                  {row.daycareName ? ` · ${row.daycareName}` : ""}
+                  {studentHasDaycare(row) ? row.daycareName || "Daycare" : "—"}
                 </td>
               </tr>
             ))}

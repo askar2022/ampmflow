@@ -747,6 +747,10 @@ textarea {
 
 .print-only { display: none !important; }
 
+details summary::-webkit-details-marker {
+  display: none;
+}
+
 .roster-print-page {
   background: #fff;
   color: #111;
@@ -800,6 +804,8 @@ textarea {
   border-bottom: 1px solid #ccc;
   padding: 0.4rem 0.35rem;
   text-align: left;
+  vertical-align: top;
+  white-space: pre-line;
 }
 .roster-print-table th {
   border-bottom: 1px solid #111;

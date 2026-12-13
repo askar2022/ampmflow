@@ -2,6 +2,7 @@
 
 import { getSession } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
+import { canCompanyAccessSchool } from "@/lib/company-access";
 import { formatLongDate, schoolNow, todayKey } from "@/lib/dates";
 import { sendMail, smtpConfigured } from "@/lib/email";
 import { usableOpsEmail } from "@/lib/ops-change-emails";
@@ -28,13 +29,15 @@ export async function emailDriverList(args: {
   van?: string;
   trip?: "AM" | "PM" | "BOTH";
   date?: string;
+  schoolId?: string;
 }) {
   const user = await getSession();
   if (
     !user ||
     (user.role !== "FRONT_DESK" &&
       user.role !== "COORDINATOR" &&
-      user.role !== "ADMINISTRATOR")
+      user.role !== "ADMINISTRATOR" &&
+      user.role !== "BUS_COMPANY")
   ) {
     return { ok: false as const, error: "You cannot email this list.", recipients: [] as string[] };
   }
@@ -66,6 +69,24 @@ export async function emailDriverList(args: {
   }
 
   const day = args.date || todayKey();
+  const schoolId =
+    user.role === "BUS_COMPANY"
+      ? String(args.schoolId || "").trim()
+      : user.schoolId;
+  if (!schoolId) {
+    return {
+      ok: false as const,
+      error: "Choose a school first.",
+      recipients,
+    };
+  }
+  if (user.role === "BUS_COMPANY" && !(await canCompanyAccessSchool(user, schoolId))) {
+    return {
+      ok: false as const,
+      error: "That school is not on your list.",
+      recipients,
+    };
+  }
   const vehicle: VehicleRosterCard = bus
     ? {
         key: `bus:${bus}`,
@@ -90,7 +111,7 @@ export async function emailDriverList(args: {
         uniqueCount: 0,
       };
 
-  const detail = await loadVehicleRosterDetailHttp(user.schoolId, vehicle, day);
+  const detail = await loadVehicleRosterDetailHttp(schoolId, vehicle, day);
   if (!detail?.students.length) {
     return {
       ok: false as const,

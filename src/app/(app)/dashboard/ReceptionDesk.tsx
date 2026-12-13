@@ -13,7 +13,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  removeReceptionStudent,
   saveReceptionStudentInfo,
   saveStudentSped,
 } from "@/app/actions/reception";
@@ -180,18 +179,6 @@ function Field({
   );
 }
 
-function leaveContactsFromStudent(student: DeskStudent | undefined) {
-  return {
-    parentPhone:
-      student?.parentPhone && student.parentPhone !== "—"
-        ? student.parentPhone
-        : "",
-    parentPhone2: student?.parentPhone2 || "",
-    parentEmail: student?.parentEmail || "",
-    teacherEmail: student?.teacherEmail || "",
-  };
-}
-
 function deskHref(args: {
   q?: string;
   grade?: string;
@@ -231,7 +218,6 @@ export function ReceptionDesk({
   canSeeEmergency,
   initialStudentId = "",
   profileStudent = null,
-  busCompanyEmail: startingBusCompanyEmail = "",
   serverQuery = "",
   serverGrade = "",
   serverTeacher = "",
@@ -267,22 +253,8 @@ export function ReceptionDesk({
   const router = useRouter();
   const startingStudent =
     students.find((row) => row.id === initialStudentId) || profileStudent;
-  const initial = leaveContactsFromStudent(startingStudent || undefined);
   const [query, setQuery] = useState(serverQuery);
   const [selectedId, setSelectedId] = useState(initialStudentId);
-  const [openLeave, setOpenLeave] = useState(false);
-  const [leaveReason, setLeaveReason] = useState(
-    "Transferred to another school",
-  );
-  const [confirmLeave, setConfirmLeave] = useState(false);
-  const [parentPhone, setParentPhone] = useState(initial.parentPhone);
-  const [parentPhone2, setParentPhone2] = useState(initial.parentPhone2);
-  const [parentEmail, setParentEmail] = useState(initial.parentEmail);
-  const [teacherEmail, setTeacherEmail] = useState(initial.teacherEmail);
-  const [busCompanyEmail, setBusCompanyEmail] = useState(
-    startingBusCompanyEmail,
-  );
-  const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
@@ -354,17 +326,8 @@ export function ReceptionDesk({
 
   function choose(student: DeskStudent) {
     setSelectedId(student.id);
-    setOpenLeave(false);
-    setConfirmLeave(false);
-    setLeaveReason("Transferred to another school");
     setMessage("");
     setError("");
-    const next = leaveContactsFromStudent(student);
-    setParentPhone(next.parentPhone);
-    setParentPhone2(next.parentPhone2);
-    setParentEmail(next.parentEmail);
-    setTeacherEmail(next.teacherEmail);
-    setNote("");
     setInfoGrade(student.grade === "—" ? "" : student.grade);
     setInfoParentName(
       student.parentName && student.parentName !== "—"
@@ -400,7 +363,6 @@ export function ReceptionDesk({
 
   function closeProfile() {
     setSelectedId("");
-    setOpenLeave(false);
     setOpenInfo(false);
     router.replace(
       deskHref({
@@ -433,62 +395,6 @@ export function ReceptionDesk({
         student: selectedId,
       }),
     );
-  }
-
-  function removeStudent() {
-    if (!selected) return;
-    if (!confirmLeave) {
-      setError("Check the box to confirm this student is leaving.");
-      return;
-    }
-    if (!parentPhone.trim()) {
-      setError("Primary 1 phone is required so we can text the parent.");
-      return;
-    }
-    if (!parentEmail.trim()) {
-      setError("Parent email is required.");
-      return;
-    }
-    if (!teacherEmail.trim()) {
-      setError("Teacher email is required.");
-      return;
-    }
-    if (!busCompanyEmail.trim()) {
-      setError("Bus company email is required.");
-      return;
-    }
-    setError("");
-    setMessage("");
-    startTransition(async () => {
-      const result = await removeReceptionStudent({
-        studentId: selected.id,
-        reason: leaveReason,
-        note,
-        parentPhone,
-        parentPhone2,
-        parentEmail,
-        teacherEmail,
-        busCompanyEmail,
-      });
-      if (!result.ok) {
-        setError(result.error);
-        return;
-      }
-      setMessage(result.message);
-      setOpenLeave(false);
-      setSelectedId("");
-      router.replace(
-        deskHref({
-          q: serverQuery,
-          grade: serverGrade,
-          teacher: serverTeacher,
-          ride: serverRide,
-          view: serverView,
-          page,
-        }),
-      );
-      router.refresh();
-    });
   }
 
   function toggleSped(next: boolean) {
@@ -967,39 +873,28 @@ export function ReceptionDesk({
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               <div className="flex flex-wrap gap-2">
-                {!openLeave ? (
-                  <>
-                    <Link
-                      href="/waiting"
-                      className="rounded-full bg-navy px-5 py-2.5 text-sm font-semibold text-white"
-                    >
-                      Submit new request
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenLeave(false);
-                        setOpenInfo((value) => !value);
-                        setError("");
-                      }}
-                      className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold"
-                    >
-                      {openInfo ? "Hide grade / parent" : "Add grade / parent"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenInfo(false);
-                        setOpenLeave(true);
-                        setConfirmLeave(false);
-                        setError("");
-                      }}
-                      className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold text-red"
-                    >
-                      Student left school
-                    </button>
-                  </>
-                ) : null}
+                <Link
+                  href="/waiting"
+                  className="rounded-full bg-navy px-5 py-2.5 text-sm font-semibold text-white"
+                >
+                  Submit new request
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenInfo((value) => !value);
+                    setError("");
+                  }}
+                  className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold"
+                >
+                  {openInfo ? "Hide grade / parent" : "Add grade / parent"}
+                </button>
+                <Link
+                  href={`/waiting/discontinue?student=${encodeURIComponent(selected.id)}`}
+                  className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold text-red"
+                >
+                  Student left school
+                </Link>
               </div>
 
               {openInfo ? (
@@ -1248,173 +1143,12 @@ export function ReceptionDesk({
                 ) : null}
               </div>
 
-              {openLeave ? (
-                <form
-                  className="mt-6 space-y-4 rounded-2xl border border-gold bg-paper p-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!event.currentTarget.reportValidity()) return;
-                    removeStudent();
-                  }}
-                >
-                  <h3 className="font-serif text-2xl">Student left school</h3>
-                  <p className="text-sm text-muted">
-                    Use this when a student transfers or enrolls at another
-                    school. They leave Front Desk, Reports, and the bus list.
-                    Parent, teacher, and the bus company get the same notice as
-                    a transportation change. You can put them back from Roster
-                    Archive.
-                  </p>
-
-                  <fieldset className="space-y-2">
-                    <legend className="text-sm font-semibold">
-                      Why they left
-                    </legend>
-                    <div className="flex flex-wrap gap-2">
-                      {(
-                        [
-                          "Transferred to another school",
-                          "Enrolled at another school",
-                          "No longer needs transportation",
-                        ] as const
-                      ).map((value) => (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => setLeaveReason(value)}
-                          className={`rounded-full px-4 py-2 text-sm font-semibold ${
-                            leaveReason === value
-                              ? "bg-navy text-white"
-                              : "border border-line bg-card"
-                          }`}
-                        >
-                          {value}
-                        </button>
-                      ))}
-                    </div>
-                  </fieldset>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="block text-sm font-semibold">
-                      Primary 1 phone (required)
-                      <input
-                        type="tel"
-                        required
-                        value={parentPhone}
-                        onChange={(event) => setParentPhone(event.target.value)}
-                        placeholder="Required"
-                        className="mt-1 w-full rounded-xl border border-line bg-card px-3 py-2 font-normal"
-                      />
-                    </label>
-                    <label className="block text-sm font-semibold">
-                      Primary 2 phone (optional)
-                      <input
-                        type="tel"
-                        value={parentPhone2}
-                        onChange={(event) =>
-                          setParentPhone2(event.target.value)
-                        }
-                        placeholder="Optional"
-                        className="mt-1 w-full rounded-xl border border-line bg-card px-3 py-2 font-normal"
-                      />
-                    </label>
-                    <label className="block text-sm font-semibold">
-                      Parent email (required)
-                      <input
-                        type="email"
-                        required
-                        value={parentEmail}
-                        onChange={(event) => setParentEmail(event.target.value)}
-                        placeholder="Required"
-                        className="mt-1 w-full rounded-xl border border-line bg-card px-3 py-2 font-normal"
-                      />
-                    </label>
-                    <label className="block text-sm font-semibold">
-                      Teacher email (required)
-                      <input
-                        type="email"
-                        required
-                        value={teacherEmail}
-                        onChange={(event) =>
-                          setTeacherEmail(event.target.value)
-                        }
-                        placeholder="Required"
-                        className="mt-1 w-full rounded-xl border border-line bg-card px-3 py-2 font-normal"
-                      />
-                    </label>
-                    <label className="block text-sm font-semibold sm:col-span-2">
-                      Bus company email (required)
-                      <input
-                        type="email"
-                        required
-                        value={busCompanyEmail}
-                        onChange={(event) =>
-                          setBusCompanyEmail(event.target.value)
-                        }
-                        placeholder="Required"
-                        className="mt-1 w-full rounded-xl border border-line bg-card px-3 py-2 font-normal"
-                      />
-                    </label>
-                  </div>
-
-                  <label className="block text-sm font-semibold">
-                    Note (optional new school name)
-                    <textarea
-                      value={note}
-                      onChange={(event) => setNote(event.target.value)}
-                      rows={2}
-                      className="mt-1 w-full rounded-xl border border-line bg-card px-3 py-2 font-normal"
-                    />
-                  </label>
-
-                  <label className="flex items-start gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={confirmLeave}
-                      onChange={(event) =>
-                        setConfirmLeave(event.target.checked)
-                      }
-                    />
-                    <span>
-                      I confirm this student is leaving. Notify parent,
-                      teacher, and the bus company, then take them off the list.
-                    </span>
-                  </label>
-
-                  {error ? <p className="text-sm text-red">{error}</p> : null}
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="submit"
-                      disabled={pending || !confirmLeave}
-                      className="rounded-full bg-navy px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
-                    >
-                      {pending ? "Removing…" : "Remove and notify"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenLeave(false);
-                        setConfirmLeave(false);
-                        setError("");
-                      }}
-                      className="rounded-full border border-line px-5 py-2.5 text-sm font-semibold"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              ) : null}
-
               {message ? (
                 <p className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-900">
                   {message}
                 </p>
               ) : null}
-              {error && !openLeave ? (
-                <p className="mt-4 text-sm text-red">{error}</p>
-              ) : null}
+              {error ? <p className="mt-4 text-sm text-red">{error}</p> : null}
             </div>
           </div>
         </div>

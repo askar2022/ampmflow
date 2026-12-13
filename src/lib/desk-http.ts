@@ -416,6 +416,22 @@ export async function updateStudentNotesHttp(
   return true;
 }
 
+export async function archiveStudentHttp(schoolId: string, studentId: string) {
+  const db = supabaseAdmin();
+  if (!db) return false;
+  const attempts = [{ active: false, vehicleId: null }, { active: false }];
+  for (const data of attempts) {
+    const { error } = await db
+      .from("Student")
+      .update(data)
+      .eq("id", studentId)
+      .eq("schoolId", schoolId);
+    if (!error) return true;
+    console.error("Supabase student archive failed", error.message);
+  }
+  return false;
+}
+
 export async function loadStudentNotesHttp(schoolId: string, studentId: string) {
   const db = supabaseAdmin();
   if (!db) return null;

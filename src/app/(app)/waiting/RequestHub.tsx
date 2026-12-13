@@ -35,7 +35,7 @@ const CHOICES = [
     href: "/waiting/discontinue",
     title: "Discontinue Transportation",
     blurb:
-      "Remove bus or van service when a student transfers, withdraws, or no longer needs transportation.",
+      "Student left school or stopped riding. They go to Archive, never deleted. Bus or van comes off after the company confirms.",
     action: "Create Request",
     wrap: "border-amber-200 bg-amber-50",
     iconWrap: "bg-amber-500 text-white",

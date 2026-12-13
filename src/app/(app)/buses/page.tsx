@@ -152,80 +152,93 @@ export default async function RosterPage({
         </p>
       </div>
 
-      <section className="rounded-2xl border border-line bg-card p-5">
-        <h2 className="font-serif text-2xl">Student list</h2>
-        <form className="mt-4 flex flex-wrap gap-2" action="/buses">
-          <input
-            type="search"
-            name="q"
-            defaultValue={query}
-            placeholder="Search name or student ID"
-            className="min-w-[220px] flex-1 rounded-xl border border-line bg-paper px-4 py-2.5 text-sm"
-          />
-          <button
-            type="submit"
-            className="rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white"
-          >
-            Search
-          </button>
-        </form>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-muted">
-              <tr>
-                <th className="py-2 pr-3">Student</th>
-                <th className="py-2 pr-3">Grade</th>
-                <th className="py-2">Teacher</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rosterRows.map((row) => (
-                <tr key={row.id} className="border-t border-line">
-                  <td className="py-2 pr-3 font-semibold">
-                    <Link href={`/students/${row.id}`} className="hover:underline">
-                      {row.firstName} {row.lastName}
-                    </Link>
-                  </td>
-                  <td className="py-2 pr-3">{row.grade}</td>
-                  <td className="py-2">{row.teacherName || "—"}</td>
-                </tr>
-              ))}
-              {!rosterRows.length ? (
-                <tr>
-                  <td colSpan={3} className="py-4 text-muted">
-                    {query
-                      ? "No students match this search."
-                      : "No students loaded yet. Upload the Excel file below."}
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-        {pages > 1 && rosterTotal > 0 ? (
-          <p className="mt-4 flex flex-wrap items-center gap-3 text-sm">
-            {safePage > 1 ? (
-              <Link
-                href={`/buses?q=${encodeURIComponent(query)}&page=${safePage - 1}`}
-                className="font-semibold text-blue"
-              >
-                Previous
-              </Link>
-            ) : null}
-            <span className="text-muted">
-              Page {safePage} of {pages}
+      <details
+        className="rounded-2xl border border-line bg-card"
+        open={Boolean(query) || safePage > 1}
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4">
+          <span>
+            <span className="font-serif text-2xl">Student list</span>
+            <span className="ml-2 text-base text-muted">
+              ({rosterTotal || students})
             </span>
-            {safePage < pages ? (
-              <Link
-                href={`/buses?q=${encodeURIComponent(query)}&page=${safePage + 1}`}
-                className="font-semibold text-blue"
-              >
-                Next
-              </Link>
-            ) : null}
-          </p>
-        ) : null}
-      </section>
+          </span>
+          <span className="text-sm font-semibold text-navy">Show / hide</span>
+        </summary>
+        <div className="border-t border-line px-5 pb-5">
+          <form className="mt-4 flex flex-wrap gap-2" action="/buses">
+            <input
+              type="search"
+              name="q"
+              defaultValue={query}
+              placeholder="Search name or student ID"
+              className="min-w-[220px] flex-1 rounded-xl border border-line bg-paper px-4 py-2.5 text-sm"
+            />
+            <button
+              type="submit"
+              className="rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white"
+            >
+              Search
+            </button>
+          </form>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-muted">
+                <tr>
+                  <th className="py-2 pr-3">Student</th>
+                  <th className="py-2 pr-3">Grade</th>
+                  <th className="py-2">Teacher</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rosterRows.map((row) => (
+                  <tr key={row.id} className="border-t border-line">
+                    <td className="py-2 pr-3 font-semibold">
+                      <Link href={`/students/${row.id}`} className="hover:underline">
+                        {row.firstName} {row.lastName}
+                      </Link>
+                    </td>
+                    <td className="py-2 pr-3">{row.grade}</td>
+                    <td className="py-2">{row.teacherName || "—"}</td>
+                  </tr>
+                ))}
+                {!rosterRows.length ? (
+                  <tr>
+                    <td colSpan={3} className="py-4 text-muted">
+                      {query
+                        ? "No students match this search."
+                        : "No students loaded yet. Upload the Excel file below."}
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+          {pages > 1 && rosterTotal > 0 ? (
+            <p className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+              {safePage > 1 ? (
+                <Link
+                  href={`/buses?q=${encodeURIComponent(query)}&page=${safePage - 1}`}
+                  className="font-semibold text-blue"
+                >
+                  Previous
+                </Link>
+              ) : null}
+              <span className="text-muted">
+                Page {safePage} of {pages}
+              </span>
+              {safePage < pages ? (
+                <Link
+                  href={`/buses?q=${encodeURIComponent(query)}&page=${safePage + 1}`}
+                  className="font-semibold text-blue"
+                >
+                  Next
+                </Link>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+      </details>
 
       {canUpload ? (
         <div>

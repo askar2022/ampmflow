@@ -120,7 +120,6 @@ export default async function CompanyPrintPage({
         printAll={printAll}
         basePath="/company/print"
         extraParams={{ school: selected.id }}
-        viewOnly
         showContacts
       />
     </div>
