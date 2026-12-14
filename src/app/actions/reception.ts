@@ -81,6 +81,7 @@ export type ReceptionChangeInput = {
   note?: string;
   confirmPermanent?: boolean;
   confirmReplaceChange?: boolean;
+  siblingIds?: string[];
 };
 
 async function attachDaycare(
@@ -187,6 +188,78 @@ async function routeId(schoolId: string, number: string, trip: Trip) {
 }
 
 export async function saveReceptionChange(input: ReceptionChangeInput) {
+  const extraIds = [
+    ...new Set(
+      (input.siblingIds || []).filter(
+        (id) => id && id !== input.studentId,
+      ),
+    ),
+  ];
+  if (extraIds.length) {
+    const ids = [input.studentId, ...extraIds];
+    if (!input.confirmReplaceChange) {
+      const changed: string[] = [];
+      for (const studentId of ids) {
+        const loaded = await loadStudent(studentId);
+        if (!loaded) continue;
+        const alreadyChanged =
+          loaded.effective.am.source === "TODAY" ||
+          loaded.effective.am.source === "DATE_RANGE" ||
+          loaded.effective.pm.source === "TODAY" ||
+          loaded.effective.pm.source === "DATE_RANGE";
+        if (alreadyChanged) changed.push(loaded.effective.fullName);
+      }
+      if (changed.length) {
+        return {
+          ok: false as const,
+          needsConfirm: true as const,
+          error: `${changed.join(", ")} already ${changed.length === 1 ? "has" : "have"} a change. Confirm to save this daycare request for the family.`,
+        };
+      }
+    }
+
+    const saved: string[] = [];
+    const failed: string[] = [];
+    for (const studentId of ids) {
+      const loaded = await loadStudent(studentId);
+      const teacherEmail =
+        usableTeacherEmail(loaded?.effective.teacherEmail || "") ||
+        input.teacherEmail;
+      const result = await saveReceptionChange({
+        ...input,
+        studentId,
+        siblingIds: undefined,
+        teacherEmail,
+        confirmReplaceChange: true,
+      });
+      if (!result.ok) {
+        failed.push(
+          `${loaded?.effective.fullName || "Student"}: ${result.error}`,
+        );
+        continue;
+      }
+      saved.push(loaded?.effective.fullName || "Student");
+    }
+    if (!saved.length) {
+      return {
+        ok: false as const,
+        error: failed[0] || "Could not save the family daycare request.",
+      };
+    }
+    return {
+      ok: true as const,
+      waiting: true,
+      message: queuedNoticeMessage(
+        true,
+        `Daycare request sent for ${saved.join(", ")}.${
+          failed.length ? ` Could not send: ${failed.join("; ")}` : ""
+        }`,
+      ),
+      sent: [] as string[],
+      skipped: [] as string[],
+    };
+  }
+
   const user = await getSession();
   if (!user) return { ok: false as const, error: "Please sign in." };
   if (!canRecordChange(user.role, input.duration)) {

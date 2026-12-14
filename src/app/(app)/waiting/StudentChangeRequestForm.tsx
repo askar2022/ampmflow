@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { saveReceptionChange } from "@/app/actions/reception";
 import {
   bootstrapWaitingEmails,
+  loadWaitingSiblings,
   loadWaitingStudent,
   type WaitingRequestStudent,
 } from "@/app/actions/waiting-form";
@@ -59,6 +60,8 @@ export function StudentChangeRequestForm({
   const steps = kind === "daycare" ? DAYCARE_STEPS : ADDRESS_STEPS;
   const [step, setStep] = useState(1);
   const [selected, setSelected] = useState<WaitingRequestStudent | null>(null);
+  const [siblings, setSiblings] = useState<WaitingRequestStudent[]>([]);
+  const [includedIds, setIncludedIds] = useState<string[]>([]);
   const [trips, setTrips] = useState<Trip[]>(kind === "daycare" ? ["PM"] : ["PM"]);
   const [duration, setDuration] = useState<DurationType>("TODAY");
   const [startDate, setStartDate] = useState("");
@@ -117,6 +120,20 @@ export function StudentChangeRequestForm({
 
   function choose(student: WaitingRequestStudent) {
     setSelected(student);
+    setSiblings([]);
+    setIncludedIds([student.id]);
+    if (kind === "daycare") {
+      loadWaitingSiblings(student.id)
+        .then((rows) => {
+          const family = rows.length ? rows : [student];
+          setSiblings(family);
+          setIncludedIds(family.map((row) => row.id));
+        })
+        .catch(() => {
+          setSiblings([student]);
+          setIncludedIds([student.id]);
+        });
+    }
     setNotify((current) => ({
       ...current,
       parentPhone: student.parentPhone || "",
@@ -144,6 +161,9 @@ export function StudentChangeRequestForm({
 
   function validate(current: number) {
     if (current === 1 && !selected) return "Select a student first.";
+    if (current === 1 && kind === "daycare" && !includedIds.length) {
+      return "Choose at least one student for this daycare request.";
+    }
     if (current === 2 && kind === "daycare" && !daycareName.trim()) {
       return "Enter the daycare name.";
     }
@@ -197,6 +217,10 @@ export function StudentChangeRequestForm({
         const result = await Promise.race([
           saveReceptionChange({
             studentId: selected.id,
+            siblingIds:
+              kind === "daycare"
+                ? includedIds.filter((id) => id !== selected.id)
+                : undefined,
             destination: kind === "daycare" ? "DAYCARE" : "CUSTOM",
             trips,
             duration,
@@ -219,7 +243,10 @@ export function StudentChangeRequestForm({
             confirmReplaceChange: confirmReplace,
           }),
           new Promise<never>((_, reject) =>
-            window.setTimeout(() => reject(new Error("timeout")), 20000),
+            window.setTimeout(
+              () => reject(new Error("timeout")),
+              includedIds.length > 1 ? 45000 : 20000,
+            ),
           ),
         ]);
         submitting.current = false;
@@ -289,11 +316,16 @@ export function StudentChangeRequestForm({
         onNext={goNext}
       >
         {step === 1 ? (
+          <>
           <StudentSearch
             selected={selected}
             onSelect={(student) => {
               if (student) choose(student);
-              else setSelected(null);
+              else {
+                setSelected(null);
+                setSiblings([]);
+                setIncludedIds([]);
+              }
             }}
             extra={(student) => (
               <p className="mt-1 text-sm text-navy">
@@ -301,6 +333,51 @@ export function StudentChangeRequestForm({
               </p>
             )}
           />
+          {kind === "daycare" && selected && siblings.length > 1 ? (
+            <div className="mt-4 rounded-2xl border border-line bg-paper px-4 py-3">
+              <p className="font-semibold text-navy">
+                This family has {siblings.length} students
+              </p>
+              <p className="mt-1 text-sm text-muted">
+                Check every student who needs this daycare. One request covers
+                the family.
+              </p>
+              <ul className="mt-3 space-y-2">
+                {siblings.map((row) => {
+                  const on = includedIds.includes(row.id);
+                  return (
+                    <li key={row.id}>
+                      <label className="flex cursor-pointer items-start gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          onChange={() =>
+                            setIncludedIds((current) =>
+                              on
+                                ? current.filter((id) => id !== row.id)
+                                : [...current, row.id],
+                            )
+                          }
+                          className="mt-1"
+                        />
+                        <span>
+                          <span className="font-semibold text-navy">
+                            {row.fullName}
+                          </span>
+                          <span className="block text-muted">
+                            Grade {row.grade.replace(/^grade\s+/i, "") || "—"}
+                            {row.teacherName ? ` · ${row.teacherName}` : ""}
+                            {` · AM ${row.amLabel} · PM ${row.pmLabel}`}
+                          </span>
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
+          </>
         ) : null}
 
         {step === 2 && kind === "daycare" ? (
@@ -501,7 +578,15 @@ export function StudentChangeRequestForm({
             <dl className="grid gap-2 sm:grid-cols-2">
               {(
                 [
-                  ["Student", selected?.fullName || "—"],
+                  [
+                    "Student",
+                    kind === "daycare" && includedIds.length > 1
+                      ? siblings
+                          .filter((row) => includedIds.includes(row.id))
+                          .map((row) => row.fullName)
+                          .join(", ") || selected?.fullName || "—"
+                      : selected?.fullName || "—",
+                  ],
                   [
                     "Trip",
                     trips

@@ -3,6 +3,8 @@
 import { getSession } from "@/lib/auth";
 import { todayKey } from "@/lib/dates";
 import { loadSchoolEmailsHttp } from "@/lib/desk-http";
+import { isDatabaseConfigured, prisma } from "@/lib/prisma";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadDeskStudents } from "@/lib/transportation";
 
 export type WaitingRequestStudent = {
@@ -95,6 +97,69 @@ export async function loadWaitingStudent(studentId: string) {
   }).catch(() => null);
   const row = desk?.students[0];
   return row ? mapStudent(row) : null;
+}
+
+function phoneTail(value?: string | null) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : "";
+}
+
+export async function loadWaitingSiblings(studentId: string) {
+  const session = await getSession();
+  if (!session || !studentId) return [] as WaitingRequestStudent[];
+
+  type PhoneRow = {
+    id: string;
+    parentPhone?: string | null;
+    parentPhone2?: string | null;
+  };
+  let rows: PhoneRow[] = [];
+  const db = supabaseAdmin();
+  if (db) {
+    const { data, error } = await db
+      .from("Student")
+      .select("id, parentPhone, parentPhone2")
+      .eq("schoolId", session.schoolId)
+      .eq("active", true)
+      .range(0, 999);
+    if (error) {
+      console.error("Supabase family lookup failed", error.message);
+    } else {
+      rows = (data || []) as PhoneRow[];
+    }
+  }
+  if (!rows.length && isDatabaseConfigured()) {
+    rows = await prisma.student
+      .findMany({
+        where: { schoolId: session.schoolId, active: true },
+        select: { id: true, parentPhone: true, parentPhone2: true },
+      })
+      .catch(() => []);
+  }
+
+  const selected = rows.find((row) => row.id === studentId);
+  const tails = [
+    phoneTail(selected?.parentPhone),
+    phoneTail(selected?.parentPhone2),
+  ].filter(Boolean);
+  if (!tails.length) {
+    const one = await loadWaitingStudent(studentId);
+    return one ? [one] : [];
+  }
+
+  const ids = rows
+    .filter((row) => {
+      const other = [phoneTail(row.parentPhone), phoneTail(row.parentPhone2)];
+      return other.some((tail) => tail && tails.includes(tail));
+    })
+    .map((row) => row.id);
+  if (!ids.includes(studentId)) ids.unshift(studentId);
+
+  const desk = await loadDeskStudents(session.schoolId, todayKey(), {
+    studentIds: ids,
+    take: ids.length,
+  }).catch(() => null);
+  return (desk?.students || []).map(mapStudent);
 }
 
 /** @deprecated Use searchWaitingStudents — kept so old imports still typecheck. */
