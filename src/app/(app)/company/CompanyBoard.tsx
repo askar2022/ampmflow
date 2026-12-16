@@ -32,6 +32,7 @@ export type CompanyRequest = {
   trips: Trip[];
   changed: boolean;
   removal?: boolean;
+  familyGroupId?: string;
   /** Exact emails the school typed on this request (when stored). */
   notifyEmails?: {
     parentEmail: string;

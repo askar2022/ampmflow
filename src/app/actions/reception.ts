@@ -83,6 +83,8 @@ export type ReceptionChangeInput = {
   confirmPermanent?: boolean;
   confirmReplaceChange?: boolean;
   siblingIds?: string[];
+  /** Shared id so one company assignment covers every sibling on this daycare request. */
+  familyGroupId?: string;
 };
 
 async function attachDaycare(
@@ -221,6 +223,7 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
 
     const saved: string[] = [];
     const failed: string[] = [];
+    const familyGroupId = input.familyGroupId || randomUUID();
     for (const studentId of ids) {
       const loaded = await loadStudent(studentId);
       const teacherEmail =
@@ -230,6 +233,7 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
         ...input,
         studentId,
         siblingIds: undefined,
+        familyGroupId,
         teacherEmail,
         confirmReplaceChange: true,
       });
@@ -550,6 +554,7 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
           currentRide,
           daycareSchedule,
           note: combinedNote || note || "",
+          familyGroupId: input.familyGroupId || "",
           emails: requestNotifyEmailsPayload({
             parentEmail,
             parentPhone,
@@ -1683,6 +1688,8 @@ export async function assignRequestedBus(input: {
   daycareDays?: WeekdayCode[];
   /** Corrected stop address when the school typed it wrong. */
   address?: string;
+  /** Internal: already applying this vehicle to the rest of the family. */
+  skipFamily?: boolean;
 }) {
   const user = await getSession();
   if (!user) return { ok: false as const, error: "Please sign in." };
@@ -2076,6 +2083,35 @@ export async function assignRequestedBus(input: {
   after(() => {
     revalidatePath("/company");
   });
+
+  const familyGroupId = String(parsedPayload.familyGroupId || "");
+  if (!input.skipFamily && familyGroupId && request?.id) {
+    const others = await prisma.changeRequest.findMany({
+      where: {
+        schoolId,
+        status: { in: ["PENDING", "NEEDS_CLARIFICATION"] },
+        id: { not: request.id },
+      },
+      select: { id: true, studentId: true, payload: true },
+    });
+    for (const other of others) {
+      let otherPayload: { familyGroupId?: string } = {};
+      try {
+        otherPayload = other.payload ? JSON.parse(other.payload) : {};
+      } catch {
+        otherPayload = {};
+      }
+      if (otherPayload.familyGroupId !== familyGroupId || !other.studentId) {
+        continue;
+      }
+      await assignRequestedBus({
+        ...input,
+        requestId: other.id,
+        studentId: other.studentId,
+        skipFamily: true,
+      });
+    }
+  }
 
   return {
     ok: true as const,

@@ -185,6 +185,33 @@ function companyEmail(student: EffectiveStudent, trips: Trip[]) {
   return { subject: mail.subject, body: mail.text };
 }
 
+function groupFamilyRequests(rows: CompanyRequest[]) {
+  const seen = new Set<string>();
+  const grouped: CompanyRequest[] = [];
+  for (const row of rows) {
+    const groupId = row.familyGroupId || "";
+    if (!groupId) {
+      grouped.push(row);
+      continue;
+    }
+    if (seen.has(groupId)) continue;
+    seen.add(groupId);
+    const members = rows.filter((item) => item.familyGroupId === groupId);
+    if (members.length < 2) {
+      grouped.push(row);
+      continue;
+    }
+    grouped.push({
+      ...row,
+      name: members.map((item) => item.name).join(", "),
+      grade: [...new Set(members.map((item) => item.grade))].join(", "),
+      teacher: [...new Set(members.map((item) => item.teacher))].join(", "),
+      changed: members.every((item) => item.changed),
+    });
+  }
+  return grouped;
+}
+
 async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
   const aim = isAimSchool(school.name);
   const locked = companyFleetForSchool(school.name);
@@ -262,8 +289,10 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
     const notifyEmails = parseRequestNotifyEmails(row.payload);
     let daycareSchedule = "";
     let daycareDays: ReturnType<typeof normalizeWeekdays> = [];
+    let familyGroupId = "";
     try {
       const payload = row.payload ? JSON.parse(row.payload) : null;
+      familyGroupId = String(payload?.familyGroupId || "");
       daycareDays = normalizeWeekdays(payload?.daycareDays);
       if (daycareDays.length) {
         daycareSchedule =
@@ -304,8 +333,11 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
       notifyEmails: requestHasNotifyEmails(notifyEmails)
         ? notifyEmails
         : undefined,
+      familyGroupId: familyGroupId || undefined,
     };
   });
+
+  const groupedRows = groupFamilyRequests(rows);
 
   return {
     schoolId: school.id,
@@ -314,7 +346,7 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
     vans,
     aimSchool: aim,
     hideVan: locked?.hideVan ?? aim,
-    rows,
+    rows: groupedRows,
   };
 }
 
