@@ -72,9 +72,16 @@ export function RouteRequestForm({
     loadEditableRequest(editRequestId)
       .then((draft) => {
         if (cancelled) return;
+        if (draft && "closed" in draft) {
+          setError(
+            "The bus company already assigned this request. It can no longer be edited.",
+          );
+          setEditReady(true);
+          return;
+        }
         if (!draft || draft.kind !== "route") {
           setError(
-            "This request can no longer be edited. The bus company already assigned it.",
+            "This request could not be opened. Go back and try Edit request again.",
           );
           setEditReady(true);
           return;

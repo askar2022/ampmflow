@@ -204,8 +204,6 @@ export type EditableRequestDraft = {
 };
 
 function draftKind(title: string, payload: Record<string, unknown>) {
-  const blob = `${title} ${JSON.stringify(payload)}`;
-  if (/ROUTE_REQUEST|request for route|new route/i.test(blob)) return "route" as const;
   if (
     payload.destination === "DAYCARE" ||
     payload.daycareName ||
@@ -213,7 +211,23 @@ function draftKind(title: string, payload: Record<string, unknown>) {
   ) {
     return "daycare" as const;
   }
+  if (
+    payload.kind === "ROUTE_REQUEST" ||
+    /request for route|new route/i.test(title)
+  ) {
+    return "route" as const;
+  }
   return "address" as const;
+}
+
+function readPayload(value: unknown): Record<string, unknown> {
+  if (!value) return {};
+  if (typeof value === "object") return value as Record<string, unknown>;
+  try {
+    return JSON.parse(String(value)) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }
 
 function asDuration(value: unknown): DurationType {
@@ -243,15 +257,47 @@ function addressLine(address?: {
     .join(", ");
 }
 
-/** Prefill the original wizard when the school edits a request already sent. */
-export async function loadEditableRequest(
+type EditableRequestRow = {
+  id: string;
+  studentId: string | null;
+  title: string;
+  details: string;
+  payload: string | null;
+  status: string;
+};
+
+async function loadChangeRequestRow(
+  schoolId: string,
   requestId: string,
-): Promise<EditableRequestDraft | null> {
-  const session = await getSession();
-  if (!session || !requestId || requestId.startsWith("temp-")) return null;
-  const request = await prisma.changeRequest
+): Promise<EditableRequestRow | null> {
+  const db = supabaseAdmin();
+  if (db) {
+    const { data, error } = await db
+      .from("ChangeRequest")
+      .select("id, studentId, title, details, payload, status")
+      .eq("id", requestId)
+      .eq("schoolId", schoolId)
+      .maybeSingle();
+    if (!error && data) {
+      const payload = data.payload;
+      return {
+        id: String(data.id),
+        studentId: (data.studentId as string | null) || null,
+        title: String(data.title || ""),
+        details: String(data.details || ""),
+        payload:
+          payload == null
+            ? null
+            : typeof payload === "string"
+              ? payload
+              : JSON.stringify(payload),
+        status: String(data.status || ""),
+      };
+    }
+  }
+  return prisma.changeRequest
     .findFirst({
-      where: { id: requestId, schoolId: session.schoolId },
+      where: { id: requestId, schoolId },
       select: {
         id: true,
         studentId: true,
@@ -262,74 +308,97 @@ export async function loadEditableRequest(
       },
     })
     .catch(() => null);
-  if (!request) return null;
-  if (request.status !== "PENDING" && request.status !== "NEEDS_CLARIFICATION") {
-    return null;
-  }
+}
 
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = request.payload ? JSON.parse(request.payload) : {};
-  } catch {
-    payload = {};
+async function loadFamilySiblingIds(
+  schoolId: string,
+  studentId: string | null,
+  familyGroupId: string,
+) {
+  if (!familyGroupId) return [] as string[];
+  const db = supabaseAdmin();
+  let rows: Array<{ studentId: string | null; payload: string | null }> = [];
+  if (db) {
+    const { data, error } = await db
+      .from("ChangeRequest")
+      .select("studentId, payload, status")
+      .eq("schoolId", schoolId)
+      .in("status", ["PENDING", "NEEDS_CLARIFICATION", "COMPLETED"])
+      .order("createdAt", { ascending: false })
+      .limit(200);
+    if (!error && data) {
+      rows = data.map((row) => ({
+        studentId: (row.studentId as string | null) || null,
+        payload:
+          row.payload == null
+            ? null
+            : typeof row.payload === "string"
+              ? row.payload
+              : JSON.stringify(row.payload),
+      }));
+    }
   }
-  const emails = parseRequestNotifyEmails(request.payload);
-  const kind = draftKind(request.title, payload);
-  const familyGroupId = String(payload.familyGroupId || "");
-  let siblingIds: string[] = [];
-  if (familyGroupId) {
-    const related = await prisma.changeRequest
+  if (!rows.length) {
+    rows = await prisma.changeRequest
       .findMany({
         where: {
-          schoolId: session.schoolId,
+          schoolId,
           status: { in: ["PENDING", "NEEDS_CLARIFICATION", "COMPLETED"] },
         },
-        select: { id: true, studentId: true, payload: true },
+        select: { studentId: true, payload: true },
         orderBy: { createdAt: "desc" },
         take: 200,
       })
       .catch(() => []);
-    siblingIds = [
-      ...new Set(
-        related
-          .filter((row) => {
-            if (!row.studentId || row.studentId === request.studentId) return false;
-            try {
-              const parsed = row.payload ? JSON.parse(row.payload) : {};
-              return parsed.familyGroupId === familyGroupId;
-            } catch {
-              return false;
-            }
-          })
-          .map((row) => row.studentId as string),
-      ),
-    ];
   }
+  return [
+    ...new Set(
+      rows
+        .filter((row) => {
+          if (!row.studentId || row.studentId === studentId) return false;
+          return readPayload(row.payload).familyGroupId === familyGroupId;
+        })
+        .map((row) => row.studentId as string),
+    ),
+  ];
+}
+
+/** Prefill the original wizard when the school edits a request already sent. */
+export async function loadEditableRequest(
+  requestId: string,
+): Promise<EditableRequestDraft | { closed: true } | null> {
+  const session = await getSession();
+  if (!session || !requestId || requestId.startsWith("temp-")) return null;
+  const request = await loadChangeRequestRow(session.schoolId, requestId);
+  if (!request) return null;
+  if (request.status !== "PENDING" && request.status !== "NEEDS_CLARIFICATION") {
+    return { closed: true };
+  }
+
+  const payload = readPayload(request.payload);
+  const emails = parseRequestNotifyEmails(
+    typeof request.payload === "string"
+      ? request.payload
+      : JSON.stringify(payload),
+  );
+  const kind = draftKind(request.title, payload);
+  const familyGroupId = String(payload.familyGroupId || "");
+  const siblingIds = await loadFamilySiblingIds(
+    session.schoolId,
+    request.studentId,
+    familyGroupId,
+  );
 
   const range = `${request.details || ""}`.match(
     /(\d{4}-\d{2}-\d{2})\s*[–-]\s*(\d{4}-\d{2}-\d{2})/,
   );
   const student = request.studentId
-    ? await prisma.student
-        .findFirst({
-          where: { id: request.studentId, schoolId: session.schoolId },
-          select: {
-            firstName: true,
-            lastName: true,
-            grade: true,
-            notes: true,
-            emergencyName: true,
-            emergencyPhone: true,
-            homeAddress: {
-              select: { line1: true, city: true, state: true, zip: true },
-            },
-            classroom: {
-              select: { teachers: { select: { name: true }, take: 1 } },
-            },
-          },
-        })
-        .catch(() => null)
+    ? await loadEditableStudent(session.schoolId, request.studentId)
     : null;
+  const titleName = request.title
+    .replace(/^.*[—-]\s*/, "")
+    .trim();
+  const [titleFirst = "", ...titleRest] = titleName.split(/\s+/);
 
   return {
     requestId: request.id,
@@ -357,12 +426,88 @@ export async function loadEditableRequest(
     busCompanyEmail: emails.busCompanyEmail,
     coordinatorEmail: emails.coordinatorEmail,
     frontDeskEmail: emails.frontDeskEmail,
-    firstName: student?.firstName || "",
-    lastName: student?.lastName || "",
+    firstName: student?.firstName || titleFirst,
+    lastName: student?.lastName || titleRest.join(" "),
     grade: String(student?.grade || "").replace(/^grade\s+/i, ""),
-    teacherName: student?.classroom?.teachers?.[0]?.name || "",
-    address: addressLine(student?.homeAddress),
-    emergencyContact: student?.emergencyName || student?.emergencyPhone || "",
+    teacherName: student?.teacherName || "",
+    address: student?.address || "",
+    emergencyContact: student?.emergencyContact || "",
     sped: isSpedNotes(student?.notes),
+  };
+}
+
+async function loadEditableStudent(schoolId: string, studentId: string) {
+  const db = supabaseAdmin();
+  if (db) {
+    const { data, error } = await db
+      .from("Student")
+      .select(
+        "firstName, lastName, grade, notes, emergencyName, emergencyPhone, homeAddressId, classroomId",
+      )
+      .eq("id", studentId)
+      .eq("schoolId", schoolId)
+      .maybeSingle();
+    if (!error && data) {
+      const addressId = (data.homeAddressId as string | null) || "";
+      const classroomId = (data.classroomId as string | null) || "";
+      const [address, teacher] = await Promise.all([
+        addressId
+          ? db
+              .from("Address")
+              .select("line1, city, state, zip")
+              .eq("id", addressId)
+              .maybeSingle()
+              .then((result) => result.data)
+          : Promise.resolve(null),
+        classroomId
+          ? db
+              .from("Teacher")
+              .select("name")
+              .eq("classroomId", classroomId)
+              .limit(1)
+              .then((result) => result.data?.[0]?.name || "")
+          : Promise.resolve(""),
+      ]);
+      return {
+        firstName: String(data.firstName || ""),
+        lastName: String(data.lastName || ""),
+        grade: String(data.grade || ""),
+        notes: String(data.notes || ""),
+        teacherName: String(teacher || ""),
+        address: addressLine(address),
+        emergencyContact: String(
+          data.emergencyName || data.emergencyPhone || "",
+        ),
+      };
+    }
+  }
+  const row = await prisma.student
+    .findFirst({
+      where: { id: studentId, schoolId },
+      select: {
+        firstName: true,
+        lastName: true,
+        grade: true,
+        notes: true,
+        emergencyName: true,
+        emergencyPhone: true,
+        homeAddress: {
+          select: { line1: true, city: true, state: true, zip: true },
+        },
+        classroom: {
+          select: { teachers: { select: { name: true }, take: 1 } },
+        },
+      },
+    })
+    .catch(() => null);
+  if (!row) return null;
+  return {
+    firstName: row.firstName,
+    lastName: row.lastName,
+    grade: row.grade,
+    notes: row.notes,
+    teacherName: row.classroom?.teachers?.[0]?.name || "",
+    address: addressLine(row.homeAddress),
+    emergencyContact: row.emergencyName || row.emergencyPhone || "",
   };
 }

@@ -185,6 +185,19 @@ function companyEmail(student: EffectiveStudent, trips: Trip[]) {
   return { subject: mail.subject, body: mail.text };
 }
 
+function savedRideLabel(student: EffectiveStudent) {
+  for (const plan of [student.pm, student.am]) {
+    if (plan.busNumber && !/^van/i.test(plan.busNumber)) {
+      return /^3rd/i.test(plan.busNumber)
+        ? "3rd bus"
+        : `Bus ${plan.busNumber.replace(/^bus\s+/i, "")}`;
+    }
+    const van = plan.notes?.match(/Van\s+[A-Za-z0-9-]+/i)?.[0];
+    if (van) return van.replace(/^van/i, "Van");
+  }
+  return "";
+}
+
 function groupFamilyRequests(rows: CompanyRequest[]) {
   const seen = new Set<string>();
   const grouped: CompanyRequest[] = [];
@@ -204,6 +217,7 @@ function groupFamilyRequests(rows: CompanyRequest[]) {
     grouped.push({
       ...row,
       name: members.map((item) => item.name).join(", "),
+      memberNames: members.map((item) => item.name),
       grade: [...new Set(members.map((item) => item.grade))].join(", "),
       teacher: [...new Set(members.map((item) => item.teacher))].join(", "),
       changed: members.every((item) => item.changed),
@@ -317,6 +331,7 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
       id: row.id,
       studentId: student.id,
       name: student.fullName,
+      memberNames: [student.fullName],
       grade: gradeOnly(student.grade),
       teacher: student.teacherName || "—",
       parent:
@@ -335,7 +350,9 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
       trips: !stillOpen && payloadTrips.length ? payloadTrips : used,
       // Permanent log: completed stays green; unfinished stay yellow.
       changed: !stillOpen,
-      assignedVehicle: stillOpen ? undefined : (busNumber || "").trim() || undefined,
+      assignedVehicle: stillOpen
+        ? undefined
+        : (busNumber || "").trim() || savedRideLabel(student) || undefined,
       savedAmPickup: stillOpen ? undefined : student.am.pickupTime || undefined,
       savedPmPickup: stillOpen ? undefined : student.pm.pickupTime || undefined,
       removal: requestInfo.title === "Discontinue transportation",

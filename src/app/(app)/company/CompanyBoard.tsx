@@ -32,6 +32,8 @@ export type CompanyRequest = {
   trips: Trip[];
   changed: boolean;
   removal?: boolean;
+  /** Every student covered by this request, including siblings. */
+  memberNames?: string[];
   /** Bus or van the company already saved on this request. */
   assignedVehicle?: string;
   savedAmPickup?: string;
@@ -226,6 +228,7 @@ function RequestActions({
         requestId={row.id}
         studentId={row.studentId}
         studentName={row.name}
+        studentNames={row.memberNames}
         grade={row.grade}
         request={row.request}
         daycareSchedule={row.daycareSchedule}

@@ -128,6 +128,7 @@ export function ChangeRideAssign({
   requestId,
   studentId,
   studentName,
+  studentNames = [],
   grade,
   request,
   daycareSchedule = "",
@@ -155,6 +156,7 @@ export function ChangeRideAssign({
   requestId?: string;
   studentId: string;
   studentName: string;
+  studentNames?: string[];
   grade: string;
   request?: string;
   daycareSchedule?: string;
@@ -499,7 +501,14 @@ export function ChangeRideAssign({
 
   const changed = done || companyAssigned;
   const homeDays = homeDaysFromDaycare(daycareDays);
-  const initials = studentName
+  const submittedNames = (
+    studentNames.length
+      ? studentNames
+      : studentName.split(",")
+  )
+    .map((name) => name.trim())
+    .filter(Boolean);
+  const initials = (submittedNames[0] || studentName)
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -536,7 +545,10 @@ export function ChangeRideAssign({
         type="button"
         onClick={() => {
           resetForm();
-          if (companyAssigned) applySavedAssignment();
+          if (companyAssigned) {
+            applySavedAssignment();
+            setStep(4);
+          }
           setOpen(true);
           setDone(false);
         }}
@@ -568,7 +580,7 @@ export function ChangeRideAssign({
                   id={`company-update-${studentId}`}
                   className="text-base font-semibold"
                 >
-                  Transportation Request
+                  {companyAssigned ? "Edit assignment" : "Transportation Request"}
                 </h3>
               </div>
               <button
@@ -758,8 +770,22 @@ export function ChangeRideAssign({
                           {initials || "ST"}
                         </span>
                         <div>
-                          <p className="font-semibold text-navy">{studentName}</p>
+                          <p className="font-semibold text-navy">
+                            {submittedNames.join(", ")}
+                          </p>
                           <p className="text-sm text-muted">Grade {grade}</p>
+                          {submittedNames.length > 1 ? (
+                            <ul className="mt-2 space-y-1">
+                              {submittedNames.map((name) => (
+                                <li
+                                  key={name}
+                                  className="text-sm font-semibold text-navy"
+                                >
+                                  {name}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
                         </div>
                       </div>
                       <div className="grid gap-3 sm:grid-cols-2">
@@ -1031,12 +1057,43 @@ export function ChangeRideAssign({
                   {step === 4 ? (
                     <div className="space-y-4">
                       <h4 className="font-semibold text-navy">
-                        Review assignment
+                        {companyAssigned
+                          ? "Assignment already saved"
+                          : "Review assignment"}
                       </h4>
+                      {companyAssigned ? (
+                        <div className="rounded-2xl border border-green/40 bg-green/10 px-4 py-3">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                            Students on this assignment
+                          </p>
+                          <ul className="mt-2 space-y-1">
+                            {submittedNames.map((name) => (
+                              <li key={name} className="font-semibold text-navy">
+                                {name}
+                              </li>
+                            ))}
+                          </ul>
+                          <p className="mt-2 text-sm text-navy">
+                            {assignedNow() || assignedVehicle.trim() || "No vehicle yet"}
+                            {amPickup.trim() || pmPickup.trim()
+                              ? ` · ${[
+                                  amPickup.trim() ? `AM ${amPickup.trim()}` : "",
+                                  pmPickup.trim() ? `PM ${pmPickup.trim()}` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}`
+                              : ""}
+                          </p>
+                          <p className="mt-1 text-sm text-muted">
+                            This is the assignment already sent. Go back only to
+                            change the bus or van.
+                          </p>
+                        </div>
+                      ) : null}
                       <dl className="grid gap-2 sm:grid-cols-2">
                         {(
                           [
-                            ["Student", studentName],
+                            ["Student", submittedNames.join(", ")],
                             ["Grade", grade],
                             ["Request", requestType],
                             ["Destination", destinationName],

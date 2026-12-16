@@ -12,6 +12,7 @@ import {
   loadEditableRequest,
   loadWaitingSiblings,
   loadWaitingStudent,
+  type EditableRequestDraft,
   type WaitingRequestStudent,
 } from "@/app/actions/waiting-form";
 import {
@@ -135,29 +136,42 @@ export function StudentChangeRequestForm({
     loadEditableRequest(editRequestId)
       .then(async (draft) => {
         if (cancelled) return;
-        if (!draft || draft.kind !== kind) {
+        if (draft && "closed" in draft) {
           setError(
-            "This request can no longer be edited. The bus company already assigned it.",
+            "The bus company already assigned this request. It can no longer be edited.",
           );
           setEditReady(true);
           return;
         }
-        const student = draft.studentId
-          ? await loadWaitingStudent(draft.studentId)
+        if (!draft || draft.kind !== kind) {
+          setError(
+            "This request could not be opened. Go back and try Edit request again.",
+          );
+          setEditReady(true);
+          return;
+        }
+        const loaded = draft.studentId
+          ? await loadWaitingStudent(draft.studentId).catch(() => null)
           : null;
         if (cancelled) return;
-        if (student) {
-          const family = await loadWaitingSiblings(student.id).catch(() => [student]);
-          const extra: WaitingRequestStudent[] = [];
-          for (const id of draft.siblingIds) {
-            if (family.some((row) => row.id === id)) continue;
-            const row = await loadWaitingStudent(id);
-            if (row) extra.push(row);
+        const student = studentFromDraft(draft, loaded);
+        const family = student.id
+          ? await loadWaitingSiblings(student.id).catch(() => [student])
+          : [student];
+        const extra: WaitingRequestStudent[] = [];
+        for (const id of draft.siblingIds) {
+          if (!id || id === student.id || family.some((row) => row.id === id)) {
+            continue;
           }
-          if (cancelled) return;
-          setSelected(student);
-          setSiblings([...(family.length ? family : [student]), ...extra]);
+          const row = await loadWaitingStudent(id).catch(() => null);
+          if (row) extra.push(row);
         }
+        if (cancelled) return;
+        const shown = family.some((row) => row.id === student.id)
+          ? family
+          : [student, ...family];
+        setSelected(student);
+        setSiblings([...shown, ...extra]);
         setIncludedIds(
           [draft.studentId, ...draft.siblingIds].filter(Boolean),
         );
@@ -199,7 +213,31 @@ export function StudentChangeRequestForm({
     };
   }, [editRequestId, kind]);
 
-  function choose(student: WaitingRequestStudent) {
+  function studentFromDraft(
+  draft: EditableRequestDraft,
+  loaded: WaitingRequestStudent | null,
+): WaitingRequestStudent {
+  if (loaded) return loaded;
+  const fullName = `${draft.firstName} ${draft.lastName}`.trim() || "Student";
+  return {
+    id: draft.studentId,
+    fullName,
+    grade: draft.grade || "—",
+    teacherName: draft.teacherName,
+    parentPhone: draft.parentPhone,
+    parentPhone2: draft.parentPhone2,
+    parentEmail: draft.parentEmail,
+    teacherEmail: draft.teacherEmail,
+    homeAddress: draft.address || draft.customAddress || "",
+    daycareName: draft.daycareName,
+    daycareAddress: draft.daycareAddress,
+    daycarePhone: draft.daycarePhone,
+    amLabel: "—",
+    pmLabel: "—",
+  };
+}
+
+function choose(student: WaitingRequestStudent) {
     setSelected(student);
     setSiblings([]);
     setIncludedIds([student.id]);
