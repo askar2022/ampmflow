@@ -64,7 +64,9 @@ export function StudentChangeRequestForm({
   const [siblings, setSiblings] = useState<WaitingRequestStudent[]>([]);
   const [includedIds, setIncludedIds] = useState<string[]>([]);
   const [trips, setTrips] = useState<Trip[]>(kind === "daycare" ? ["PM"] : ["PM"]);
-  const [duration, setDuration] = useState<DurationType>("TODAY");
+  const [duration, setDuration] = useState<DurationType>(
+    kind === "daycare" ? "PERMANENT" : "TODAY",
+  );
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [confirmPermanent, setConfirmPermanent] = useState(false);
@@ -447,15 +449,23 @@ export function StudentChangeRequestForm({
             </div>
             <div>
               <h4 className="font-semibold text-navy">When</h4>
-              <div className="mt-2 grid grid-cols-3 gap-2">
-                {(
-                  [
-                    ["TODAY", "Today"],
-                    ["DATE_RANGE", "Date range"],
-                    ...(canPermanent
-                      ? ([["PERMANENT", "Permanent"]] as const)
-                      : []),
-                  ] as const
+              <div
+                className={`mt-2 grid gap-2 ${
+                  kind === "daycare" ? "grid-cols-2" : "grid-cols-3"
+                }`}
+              >
+                {(kind === "daycare"
+                  ? ([
+                      ["PERMANENT", "Permanent"],
+                      ["DATE_RANGE", "Date range"],
+                    ] as const)
+                  : ([
+                      ["TODAY", "Today"],
+                      ["DATE_RANGE", "Date range"],
+                      ...(canPermanent
+                        ? ([["PERMANENT", "Permanent"]] as const)
+                        : []),
+                    ] as const)
                 ).map(([value, label]) => (
                   <button
                     key={value}

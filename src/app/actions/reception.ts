@@ -263,7 +263,9 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
 
   const user = await getSession();
   if (!user) return { ok: false as const, error: "Please sign in." };
-  if (!canRecordChange(user.role, input.duration)) {
+  const daycarePermanent =
+    input.destination === "DAYCARE" && input.duration === "PERMANENT";
+  if (!canRecordChange(user.role, input.duration) && !daycarePermanent) {
     return {
       ok: false as const,
       error:
