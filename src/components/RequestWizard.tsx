@@ -350,21 +350,23 @@ export function NotificationRecipients({
                 </div>
               </div>
               {row.key === "parentEmail" ? (
-                <input
-                  type="tel"
-                  value={value.parentPhone}
-                  onChange={(event) =>
-                    onChange({
-                      ...value,
-                      parentPhone: formatPhonePlus(event.target.value),
-                    })
-                  }
-                  placeholder="308-391-2861"
-                  className={fieldClass(!value.parentPhone.trim())}
-                />
-                <p className="mt-1 text-xs text-muted">
-                  +1 is added automatically. Staff do not type the plus.
-                </p>
+                <>
+                  <input
+                    type="tel"
+                    value={value.parentPhone}
+                    onChange={(event) =>
+                      onChange({
+                        ...value,
+                        parentPhone: formatPhonePlus(event.target.value),
+                      })
+                    }
+                    placeholder="308-391-2861"
+                    className={fieldClass(!value.parentPhone.trim())}
+                  />
+                  <p className="mt-1 text-xs text-muted">
+                    The plus and country code are added automatically.
+                  </p>
+                </>
               ) : null}
               <input
                 type="email"

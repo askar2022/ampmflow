@@ -233,7 +233,7 @@ export function RouteRequestForm() {
                 className={fieldClass()}
               />
               <span className="mt-1 block text-xs font-normal text-muted">
-                +1 is added automatically.
+                The plus and country code are added automatically.
               </span>
             </label>
             <label className="text-sm font-semibold">

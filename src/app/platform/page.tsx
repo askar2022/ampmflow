@@ -19,6 +19,24 @@ import { APP_NAME, APP_SUBTITLE } from "@/lib/school";
 import { schoolLaunchLabel } from "@/lib/school-fleet";
 import { APP_ORIGIN, ensureSchoolSlugs, schoolLoginUrl } from "@/lib/school-slug";
 
+export const maxDuration = 60;
+
+function within<T>(work: Promise<T>, empty: T, ms = 12000): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(empty), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(empty);
+      },
+    );
+  });
+}
+
 export default async function PlatformSchoolsPage({
   searchParams,
 }: {
@@ -29,40 +47,75 @@ export default async function PlatformSchoolsPage({
   if (!(await isPlatformAdmin(session))) redirect("/");
 
   const { error, saved, detail } = await searchParams;
-  await ensureSchoolSlugs().catch(() => undefined);
-  await ensureCompanyColumns();
-  const inquiries = await loadPendingInquiries();
-  const schools = await prisma.school
-    .findMany({
-      orderBy: { name: "asc" },
-      select: { id: true, name: true, slug: true },
-    })
-    .catch(async () => {
-      const rows = await prisma.school.findMany({
+  await within(ensureSchoolSlugs().catch(() => undefined), undefined);
+  await within(ensureCompanyColumns().catch(() => undefined), undefined);
+  const [inquiries, schools, companies] = await Promise.all([
+    within(loadPendingInquiries(), []),
+    within(
+      prisma.school
+        .findMany({
+          orderBy: { name: "asc" },
+          select: { id: true, name: true, slug: true },
+        })
+        .catch(async () => {
+          const rows = await prisma.school.findMany({
+            orderBy: { name: "asc" },
+            select: { id: true, name: true },
+          });
+          return rows.map((row) => ({ ...row, slug: null as string | null }));
+        }),
+      [] as { id: string; name: string; slug: string | null }[],
+    ),
+    within(
+      prisma.user.findMany({
+        where: { role: "BUS_COMPANY", active: true },
+        select: { id: true, name: true, email: true, schoolId: true },
         orderBy: { name: "asc" },
-        select: { id: true, name: true },
-      });
-      return rows.map((row) => ({ ...row, slug: null as string | null }));
-    });
-  const staff = await prisma.user.findMany({
-    where: {
-      schoolId: { in: schools.map((row) => row.id) },
-      active: true,
-      role: { in: ["ADMINISTRATOR", "COORDINATOR", "FRONT_DESK"] },
-    },
-    select: { id: true, schoolId: true, name: true, email: true, role: true },
-    orderBy: [{ role: "asc" }, { name: "asc" }],
-  });
-  const companies = await prisma.user.findMany({
-    where: { role: "BUS_COMPANY", active: true },
-    select: { id: true, name: true, email: true, schoolId: true },
-    orderBy: { name: "asc" },
-  });
-  const companySchools = await Promise.all(
-    companies.map(async (row) => ({
-      id: row.id,
-      schools: await loadSchoolsByCompanyEmail(row.email),
-    })),
+      }),
+      [] as {
+        id: string;
+        name: string;
+        email: string;
+        schoolId: string;
+      }[],
+    ),
+  ]);
+  const staff = await within(
+    schools.length
+      ? prisma.user.findMany({
+          where: {
+            schoolId: { in: schools.map((row) => row.id) },
+            active: true,
+            role: { in: ["ADMINISTRATOR", "COORDINATOR", "FRONT_DESK"] },
+          },
+          select: { id: true, schoolId: true, name: true, email: true, role: true },
+          orderBy: [{ role: "asc" }, { name: "asc" }],
+        })
+      : Promise.resolve(
+          [] as {
+            id: string;
+            schoolId: string;
+            name: string;
+            email: string;
+            role: string;
+          }[],
+        ),
+    [] as {
+      id: string;
+      schoolId: string;
+      name: string;
+      email: string;
+      role: string;
+    }[],
+  );
+  const companySchools = await within(
+    Promise.all(
+      companies.map(async (row) => ({
+        id: row.id,
+        schools: await loadSchoolsByCompanyEmail(row.email),
+      })),
+    ),
+    [] as { id: string; schools: Awaited<ReturnType<typeof loadSchoolsByCompanyEmail>> }[],
   );
   const companyLogin = `${APP_ORIGIN.replace(/\/$/, "")}/buscompany`;
 
