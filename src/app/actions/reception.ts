@@ -1564,6 +1564,113 @@ export async function confirmDiscontinueTransportation(input: {
   };
 }
 
+async function saveCorrectedAddressLine(addressId: string, address: string) {
+  await prisma.address.update({
+    where: { id: addressId },
+    data: { line1: address, city: "", state: "", zip: "" },
+  });
+  after(() =>
+    ensureAddressGeoColumns()
+      .then(() => geocodeAndSaveAddress(addressId))
+      .catch(() => undefined),
+  );
+}
+
+/** School fixes a stop address after the request is already sent. */
+export async function correctSubmittedRequestAddress(input: {
+  requestId: string;
+  address: string;
+}) {
+  const user = await getSession();
+  if (!user) return { ok: false as const, error: "Please sign in." };
+  if (!["FRONT_DESK", "COORDINATOR", "ADMINISTRATOR"].includes(user.role)) {
+    return { ok: false as const, error: "You cannot edit this request." };
+  }
+  const address = input.address.trim();
+  if (!address) return { ok: false as const, error: "Enter the address." };
+
+  if (input.requestId.startsWith("temp-")) {
+    const temp = await prisma.temporaryChange.findFirst({
+      where: { id: input.requestId.slice("temp-".length) },
+      select: {
+        destination: true,
+        customAddressId: true,
+        daycare: { select: { addressId: true } },
+        student: {
+          select: {
+            schoolId: true,
+            homeAddressId: true,
+            daycare: { select: { addressId: true } },
+          },
+        },
+      },
+    });
+    if (!temp || temp.student.schoolId !== user.schoolId) {
+      return { ok: false as const, error: "Request not found." };
+    }
+    const addressId =
+      temp.destination === "DAYCARE"
+        ? temp.daycare?.addressId || temp.student.daycare?.addressId
+        : temp.customAddressId || temp.student.homeAddressId;
+    if (!addressId) {
+      return { ok: false as const, error: "No address is saved on this request yet." };
+    }
+    await saveCorrectedAddressLine(addressId, address).catch(() => undefined);
+    revalidatePath("/changes");
+    revalidatePath("/company");
+    revalidatePath("/dashboard");
+    return { ok: true as const };
+  }
+
+  const request = await prisma.changeRequest.findFirst({
+    where: { id: input.requestId, schoolId: user.schoolId },
+    select: { id: true, studentId: true, payload: true },
+  });
+  if (!request?.studentId) {
+    return { ok: false as const, error: "Request not found." };
+  }
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = request.payload ? JSON.parse(request.payload) : {};
+  } catch {
+    payload = {};
+  }
+  const isDaycare =
+    payload.destination === "DAYCARE" ||
+    /daycare/i.test(String(payload.kind || "")) ||
+    Boolean(payload.daycareName) ||
+    Boolean(payload.daycareAddress);
+  payload.correctedAddress = address;
+  if (isDaycare) payload.daycareAddress = address;
+  else {
+    payload.address = address;
+    payload.customAddress = address;
+  }
+  const student = await prisma.student.findUnique({
+    where: { id: request.studentId },
+    select: {
+      homeAddressId: true,
+      daycare: { select: { addressId: true } },
+    },
+  });
+  const addressId = isDaycare
+    ? student?.daycare?.addressId || student?.homeAddressId
+    : student?.homeAddressId;
+  if (addressId) {
+    await saveCorrectedAddressLine(addressId, address).catch(() => undefined);
+  }
+  await prisma.changeRequest
+    .update({
+      where: { id: request.id },
+      data: { payload: JSON.stringify(payload) },
+    })
+    .catch(() => undefined);
+  revalidatePath("/changes");
+  revalidatePath("/company");
+  revalidatePath("/dashboard");
+  return { ok: true as const };
+}
+
 export async function assignRequestedBus(input: {
   requestId?: string;
   studentId?: string;

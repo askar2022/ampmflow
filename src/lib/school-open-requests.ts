@@ -33,6 +33,7 @@ export type SchoolOpenRequestView = {
   daycareSchedule?: string;
   scheduleLines?: string[];
   customAddress?: string;
+  homeAddress?: string;
   trips?: string;
   when?: string;
   note?: string;
@@ -102,8 +103,12 @@ function viewFromChangeRequest(
       ? [daycareSchedule]
       : [];
   const customAddress =
-    String(payload.customAddress || "").trim() ||
+    String(payload.customAddress || payload.correctedAddress || "").trim() ||
     (kind === "New address change" ? detailFromChangeRequest(row) : "");
+  const homeAddress =
+    student?.homeAddress && student.homeAddress !== "—"
+      ? student.homeAddress
+      : "";
   const trips = Array.isArray(payload.trips)
     ? payload.trips.map(String).join(" + ")
     : String(payload.trip || "").trim();
@@ -119,6 +124,7 @@ function viewFromChangeRequest(
     daycareSchedule: daycareSchedule || undefined,
     scheduleLines: scheduleLines.length ? scheduleLines : undefined,
     customAddress: customAddress || undefined,
+    homeAddress: homeAddress || undefined,
     trips: trips || undefined,
     when: when || undefined,
     note: note || undefined,
@@ -562,6 +568,10 @@ export async function loadSchoolOpenRequests(
         customAddress:
           temp.destination === "CUSTOM" && temp.customAddress
             ? formatAddress(temp.customAddress)
+            : undefined,
+        homeAddress:
+          student.homeAddress && student.homeAddress !== "—"
+            ? student.homeAddress
             : undefined,
       },
       sortAt: temp.createdAt.getTime(),
