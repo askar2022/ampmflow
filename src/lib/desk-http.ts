@@ -854,6 +854,51 @@ export async function loadBusCompanyEmailHttp(schoolId: string) {
   return emails.busCompanyEmail;
 }
 
+export async function saveSchoolEmailsHttp(
+  schoolId: string,
+  emails: { busCompanyEmail?: string; coordinatorEmail?: string },
+) {
+  const db = supabaseAdmin();
+  if (!db || !schoolId) return;
+  const patch: Record<string, string> = {};
+  const busCompanyEmail = (emails.busCompanyEmail || "").trim();
+  const coordinatorEmail = (emails.coordinatorEmail || "").trim();
+  if (busCompanyEmail) patch.busCompanyEmail = busCompanyEmail;
+  if (coordinatorEmail) patch.coordinatorEmail = coordinatorEmail;
+  if (!Object.keys(patch).length) return;
+  const { data: existing } = await db
+    .from("SchoolSettings")
+    .select("id")
+    .eq("schoolId", schoolId)
+    .maybeSingle();
+  if (existing?.id) {
+    const saved = await db
+      .from("SchoolSettings")
+      .update(patch)
+      .eq("schoolId", schoolId);
+    if (saved.error) {
+      console.error("Could not remember school emails", saved.error.message);
+    }
+    return;
+  }
+  const { randomUUID } = await import("crypto");
+  const created = await db.from("SchoolSettings").insert({
+    id: randomUUID(),
+    schoolId,
+    changeDeadline: "14:15",
+    snapshotTime: "14:45",
+    weeklyReportTime: "12:00",
+    opsChangeEmails: "",
+    leadershipEmails: "",
+    lateAlertStaffPhone1: "",
+    lateAlertStaffPhone2: "",
+    ...patch,
+  });
+  if (created.error) {
+    console.error("Could not remember school emails", created.error.message);
+  }
+}
+
 export async function loadSchoolEmailsHttp(schoolId: string) {
   const empty = {
     busCompanyEmail: "",

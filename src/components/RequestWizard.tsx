@@ -267,12 +267,26 @@ function looksEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
+export type TeacherNotice = {
+  id: string;
+  studentName: string;
+  teacherName: string;
+  email: string;
+  /** True when this address came from the student record. */
+  fromRecord?: boolean;
+};
+
 export function NotificationRecipients({
   value,
   onChange,
+  teachers,
+  onTeacherEmail,
 }: {
   value: NotifyDraft;
   onChange: (next: NotifyDraft) => void;
+  /** One row per student. Filled from the student record, still editable. */
+  teachers?: TeacherNotice[];
+  onTeacherEmail?: (studentId: string, email: string) => void;
 }) {
   const rows = [
     {
@@ -296,7 +310,9 @@ export function NotificationRecipients({
     {
       key: "teacherEmail" as const,
       title: "Teacher",
-      hint: "Receives student transportation update",
+      hint: teachers?.length
+        ? "Taken from each student’s record. Nothing to type when the teacher email is already on file."
+        : "Receives student transportation update",
       icon: Users,
       email: true,
       sms: false,
@@ -305,7 +321,7 @@ export function NotificationRecipients({
     {
       key: "coordinatorEmail" as const,
       title: "Family engagement",
-      hint: "Same person as the bus coordinator. Emailed when the bus company updates the ride.",
+      hint: "Saved from the last request. Replace it if this is not the right person.",
       icon: Bell,
       email: true,
       sms: false,
@@ -358,7 +374,41 @@ export function NotificationRecipients({
                   ) : null}
                 </div>
               </div>
-              {row.key === "parentEmail" ? (
+              {row.key === "teacherEmail" && teachers?.length ? (
+                <ul className="mt-2 space-y-2">
+                  {teachers.map((teacher) => {
+                    const bad =
+                      Boolean(teacher.email.trim()) && !looksEmail(teacher.email);
+                    return (
+                      <li
+                        key={teacher.id}
+                        className="rounded-xl border border-line bg-paper px-3 py-2"
+                      >
+                        <div className="text-sm font-semibold text-navy">
+                          {teacher.studentName}
+                          {teacher.teacherName
+                            ? ` · ${teacher.teacherName}`
+                            : ""}
+                        </div>
+                        {teacher.fromRecord && teacher.email.trim() ? (
+                          <p className="mt-0.5 text-sm text-navy">{teacher.email}</p>
+                        ) : (
+                          <input
+                            type="email"
+                            autoComplete="off"
+                            value={teacher.email}
+                            onChange={(event) =>
+                              onTeacherEmail?.(teacher.id, event.target.value)
+                            }
+                            placeholder="No teacher email on file"
+                            className={`${fieldClass(bad || !teacher.email.trim())} !bg-white`}
+                          />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : row.key === "parentEmail" ? (
                 <>
                   <input
                     type="tel"
@@ -377,8 +427,10 @@ export function NotificationRecipients({
                   </p>
                 </>
               ) : null}
+              {row.key === "teacherEmail" && teachers?.length ? null : (
               <input
                 type="email"
+                autoComplete="off"
                 value={email}
                 onChange={(event) =>
                   onChange({ ...value, [row.key]: event.target.value })
@@ -386,11 +438,14 @@ export function NotificationRecipients({
                 placeholder={
                   row.key === "parentEmail"
                     ? "Parent email (optional)"
-                    : "Email"
+                    : row.key === "coordinatorEmail"
+                      ? "Family engagement email"
+                      : "Email"
                 }
-                className={fieldClass(Boolean(missing || empty))}
+                className={`${fieldClass(Boolean(missing || empty))} !bg-white`}
               />
-              {missing ? (
+              )}
+              {row.key === "teacherEmail" && teachers?.length ? null : missing ? (
                 <p className="mt-1 text-xs font-semibold text-red">
                   That email does not look valid.
                 </p>

@@ -56,6 +56,7 @@ import {
 import { formatPhonePlus } from "@/lib/phone-format";
 import { parentSmsNumbers } from "@/lib/sms";
 import { usableTeacherEmail } from "@/lib/teacher-snapshot";
+import { submitSchoolRequestHttp } from "@/lib/school-request-http";
 import type { Destination, DurationType, Trip } from "@/lib/types";
 
 export type ReceptionChangeInput = {
@@ -76,6 +77,8 @@ export type ReceptionChangeInput = {
   parentPhone2?: string;
   parentEmail?: string;
   teacherEmail?: string;
+  /** Teacher address for each student on a family daycare request. */
+  teacherByStudent?: Record<string, string>;
   busCompanyEmail?: string;
   coordinatorEmail?: string;
   frontDeskEmail?: string;
@@ -235,8 +238,9 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
     const failed: string[] = [];
     const familyGroupId = input.familyGroupId || randomUUID();
     for (const studentId of ids) {
-      const loaded = await loadStudent(studentId);
+      const loaded = await loadStudent(studentId).catch(() => null);
       const teacherEmail =
+        usableTeacherEmail(input.teacherByStudent?.[studentId] || "") ||
         usableTeacherEmail(loaded?.effective.teacherEmail || "") ||
         input.teacherEmail;
       const result = await saveReceptionChange({
@@ -344,6 +348,99 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   if (!coordinatorEmail) {
     return { ok: false as const, error: "Family engagement email is required." };
   }
+
+  const httpSaved = await submitSchoolRequestHttp({
+    user,
+    studentId: input.studentId,
+    destination,
+    trips: input.trips,
+    duration: input.duration,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    customAddress: input.customAddress,
+    daycareName: input.daycareName,
+    daycareAddress: input.daycareAddress,
+    daycarePhone: input.daycarePhone,
+    daycareDays: input.daycareDays,
+    parentPhone,
+    parentPhone2,
+    parentEmail,
+    teacherEmail,
+    busCompanyEmail,
+    coordinatorEmail,
+    frontDeskEmail,
+    note,
+    confirmPermanent: input.confirmPermanent,
+    confirmReplaceChange: input.confirmReplaceChange,
+    familyGroupId: input.familyGroupId,
+  }).catch((error: unknown) => ({
+    ok: false as const,
+    error:
+      error instanceof Error && error.message
+        ? error.message.slice(0, 220)
+        : "Could not send the request. Try again.",
+  }));
+  if (httpSaved) {
+    if (!httpSaved.ok) return httpSaved;
+    try {
+      after(() =>
+        Promise.all([
+          saveSchoolBusCompanyEmail(user.schoolId, busCompanyEmail).catch(
+            () => undefined,
+          ),
+          saveSchoolDeskNotifyEmails(user.schoolId, {
+            coordinatorEmail,
+            frontDeskEmail,
+          }).catch(() => undefined),
+        ]).then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+    } catch {
+      // The request is already saved. Desk email prefs can wait.
+    }
+    try {
+      scheduleChangeNotify(() =>
+        notifyTransportationChange({
+          user,
+          student: httpSaved.student,
+          trips: input.trips,
+          previous: httpSaved.previous,
+          next: httpSaved.next,
+          when: httpSaved.when,
+          note: httpSaved.note,
+          waiting: true,
+          destination,
+          parentSms:
+            destination === "DAYCARE"
+              ? "daycare-request"
+              : destination === "CUSTOM"
+                ? "address-request"
+                : "ride-request",
+          parentEmail: parentEmail || undefined,
+          teacherEmail,
+          teacherEmails: [teacherEmail],
+          busCompanyEmail,
+          notifySchool: Boolean(coordinatorEmail),
+          schoolEmails: coordinatorEmail ? [coordinatorEmail] : [],
+        }),
+      );
+    } catch {
+      // The bus company already has the request.
+    }
+    revalidatePath("/changes");
+    revalidatePath("/company");
+    revalidatePath("/dashboard");
+    return {
+      ok: true as const,
+      waiting: true,
+      message: queuedNoticeMessage(true),
+      sent: [] as string[],
+      skipped: [] as string[],
+    };
+  }
+
   // Desk email prefs can wait — keep Submit on the student change only.
   after(() =>
     Promise.all([

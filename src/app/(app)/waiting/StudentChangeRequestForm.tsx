@@ -17,6 +17,7 @@ import {
 } from "@/app/actions/waiting-form";
 import {
   NotificationRecipients,
+  type TeacherNotice,
   RequestWizardFrame,
   StudentSearch,
   choiceClass,
@@ -88,6 +89,7 @@ export function StudentChangeRequestForm({
     "TH",
   ]);
   const [customAddress, setCustomAddress] = useState("");
+  const [teacherEdits, setTeacherEdits] = useState<Record<string, string>>({});
   const [notify, setNotify] = useState<NotifyDraft>({
     parentEmail: "",
     parentPhone: "",
@@ -186,6 +188,9 @@ export function StudentChangeRequestForm({
         setDaycareDays(draft.daycareDays.length ? draft.daycareDays : []);
         setCustomAddress(draft.customAddress);
         setNote(draft.note);
+        if (draft.teacherEmail && draft.studentId) {
+          setTeacherEdits({ [draft.studentId]: draft.teacherEmail });
+        }
         setNotify((current) => ({
           ...current,
           parentEmail: draft.parentEmail || current.parentEmail,
@@ -241,6 +246,7 @@ function choose(student: WaitingRequestStudent) {
     setSelected(student);
     setSiblings([]);
     setIncludedIds([student.id]);
+    setTeacherEdits({});
     if (kind === "daycare") {
       loadWaitingSiblings(student.id)
         .then((rows) => {
@@ -267,6 +273,26 @@ function choose(student: WaitingRequestStudent) {
     setError("");
     setMessage("");
     setConfirmReplace(false);
+  }
+
+  function teacherRows(): TeacherNotice[] {
+    const pool = siblings.length ? siblings : selected ? [selected] : [];
+    const wanted = new Set(
+      includedIds.length ? includedIds : selected ? [selected.id] : [],
+    );
+    const rows = pool.filter((row) => wanted.has(row.id));
+    const students = rows.length ? rows : selected ? [selected] : [];
+    return students.map((row) => ({
+      id: row.id,
+      studentName: row.fullName,
+      teacherName: row.teacherName || "",
+      email:
+        teacherEdits[row.id] !== undefined
+          ? teacherEdits[row.id]
+          : row.teacherEmail || "",
+      fromRecord:
+        teacherEdits[row.id] === undefined && Boolean(row.teacherEmail?.trim()),
+    }));
   }
 
   function toggleTrip(trip: Trip) {
@@ -306,7 +332,14 @@ function choose(student: WaitingRequestStudent) {
     }
     if (current === 4) {
       if (!notify.parentPhone.trim()) return "Primary 1 phone is required.";
-      if (!notify.teacherEmail.trim()) return "Teacher email is required.";
+      if (kind === "daycare") {
+        const missingTeacher = teacherRows().find((row) => !row.email.trim());
+        if (missingTeacher) {
+          return `Add a teacher email for ${missingTeacher.studentName}.`;
+        }
+      } else if (!notify.teacherEmail.trim()) {
+        return "Teacher email is required.";
+      }
       if (!notify.busCompanyEmail.trim()) {
         return "Bus company email is required.";
       }
@@ -351,7 +384,17 @@ function choose(student: WaitingRequestStudent) {
             parentPhone: notify.parentPhone,
             parentPhone2: notify.parentPhone2,
             parentEmail: notify.parentEmail,
-            teacherEmail: notify.teacherEmail,
+            teacherEmail:
+              kind === "daycare"
+                ? teacherRows().find((row) => row.id === selected.id)?.email ||
+                  notify.teacherEmail
+                : notify.teacherEmail,
+            teacherByStudent:
+              kind === "daycare"
+                ? Object.fromEntries(
+                    teacherRows().map((row) => [row.id, row.email]),
+                  )
+                : undefined,
             busCompanyEmail: notify.busCompanyEmail,
             coordinatorEmail: notify.coordinatorEmail,
             frontDeskEmail: notify.frontDeskEmail,
@@ -784,7 +827,17 @@ function choose(student: WaitingRequestStudent) {
                 className={fieldClass()}
               />
             </label>
-            <NotificationRecipients value={notify} onChange={setNotify} />
+            <NotificationRecipients
+              value={notify}
+              onChange={setNotify}
+              teachers={kind === "daycare" ? teacherRows() : undefined}
+              onTeacherEmail={(studentId, email) =>
+                setTeacherEdits((current) => ({
+                  ...current,
+                  [studentId]: email,
+                }))
+              }
+            />
           </div>
         ) : null}
       </RequestWizardFrame>
