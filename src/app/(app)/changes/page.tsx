@@ -33,8 +33,9 @@ export default async function ChangesPage() {
         <div>
           <h1 className="font-serif text-4xl text-navy">Open requests</h1>
           <p className="mt-2 max-w-2xl text-muted">
-            Daycare, new address, and new route requests stay here. Newest on
-            top. Tap View request for the full details sent to the company.
+            Daycare, new address, and new route requests stay here. Waiting
+            requests stay on top. Updates from the bus company sit below them.
+            Tap View request for the full details.
           </p>
         </div>
         {rows.length ? (

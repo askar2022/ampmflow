@@ -231,6 +231,11 @@ export function RequestRecordTable({
       .toLowerCase();
     return haystack.includes(needle);
   });
+  // Waiting stays above company updates. The loader is newest-first, and
+  // this sort is stable, so each group keeps that order.
+  const ordered = [...visible].sort(
+    (a, b) => Number(!a.waiting) - Number(!b.waiting),
+  );
 
   const colCount =
     4 + (showTeacher ? 1 : 0) + (showParent ? 1 : 0) + (showDate ? 1 : 0);
@@ -371,8 +376,8 @@ export function RequestRecordTable({
               </tr>
             </thead>
             <tbody>
-              {visible.length ? (
-                visible.map((row) => {
+              {ordered.length ? (
+                ordered.map((row) => {
                   const { date, time } = splitDateTime(row.requestDate);
                   const daycare = isDaycareKind(row.kind || row.request);
                   const discontinue = isDiscontinueKind(row.kind || row.request);
