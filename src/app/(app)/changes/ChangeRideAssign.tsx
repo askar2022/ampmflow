@@ -1085,9 +1085,100 @@ export function ChangeRideAssign({
                               : ""}
                           </p>
                           <p className="mt-1 text-sm text-muted">
-                            This is the assignment already sent. Go back only to
-                            change the bus or van.
+                            Pick a different bus or van if this one was wrong,
+                            then save.
                           </p>
+                        </div>
+                      ) : null}
+                      {companyAssigned ? (
+                        <div className="space-y-4">
+                          {buses.length ? (
+                            <div>
+                              <p className="text-sm font-semibold text-navy">
+                                Bus
+                              </p>
+                              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                {buses.map((number) => {
+                                  const label = /^3rd/i.test(number)
+                                    ? "3rd bus"
+                                    : `Bus ${number}`;
+                                  const on = busNumber.trim() === number;
+                                  return (
+                                    <button
+                                      key={number}
+                                      type="button"
+                                      onClick={() => {
+                                        setBusNumber(number);
+                                        setVanNumber("");
+                                      }}
+                                      className={choiceClass(on)}
+                                    >
+                                      <CheckMark on={on} />
+                                      {label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ) : null}
+                          {!hideVan && vans.length ? (
+                            <div>
+                              <p className="text-sm font-semibold text-navy">
+                                Van
+                              </p>
+                              <div className="mt-2 grid grid-cols-3 gap-2">
+                                {vans.map((van) => {
+                                  const on =
+                                    vanNumber.trim().toLowerCase() ===
+                                      van.name.toLowerCase() ||
+                                    vanNumber.trim() ===
+                                      van.name.replace(/^Van\s+/i, "");
+                                  return (
+                                    <button
+                                      key={van.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setVanNumber(van.name);
+                                        setBusNumber("");
+                                      }}
+                                      className={choiceClass(on)}
+                                    >
+                                      <CheckMark on={on} />
+                                      {van.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ) : null}
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {trip === "PM" ? null : (
+                              <label className="block text-sm font-semibold">
+                                AM pickup time
+                                <input
+                                  type="text"
+                                  value={amPickup}
+                                  onChange={(event) =>
+                                    setAmPickup(event.target.value)
+                                  }
+                                  className="mt-1 w-full rounded-xl border border-line bg-paper px-3 py-2.5 text-base font-medium text-navy"
+                                />
+                              </label>
+                            )}
+                            {trip === "AM" ? null : (
+                              <label className="block text-sm font-semibold">
+                                PM pickup time
+                                <input
+                                  type="text"
+                                  value={pmPickup}
+                                  onChange={(event) =>
+                                    setPmPickup(event.target.value)
+                                  }
+                                  className="mt-1 w-full rounded-xl border border-line bg-paper px-3 py-2.5 text-base font-medium text-navy"
+                                />
+                              </label>
+                            )}
+                          </div>
                         </div>
                       ) : null}
                       <dl className="grid gap-2 sm:grid-cols-2">
