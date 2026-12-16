@@ -302,6 +302,15 @@ export function NotificationRecipients({
       sms: false,
       required: true,
     },
+    {
+      key: "coordinatorEmail" as const,
+      title: "Family engagement",
+      hint: "Same person as the bus coordinator. Emailed when the bus company updates the ride.",
+      icon: Bell,
+      email: true,
+      sms: false,
+      required: true,
+    },
   ];
 
   return (

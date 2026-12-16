@@ -189,6 +189,9 @@ export function StudentChangeRequestForm({
       if (!notify.busCompanyEmail.trim()) {
         return "Bus company email is required.";
       }
+      if (!notify.coordinatorEmail.trim()) {
+        return "Family engagement email is required.";
+      }
     }
     return "";
   }

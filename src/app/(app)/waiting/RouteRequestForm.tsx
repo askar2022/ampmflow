@@ -70,6 +70,9 @@ export function RouteRequestForm() {
       if (!notify.busCompanyEmail.trim()) {
         return "Enter the bus company email.";
       }
+      if (!notify.coordinatorEmail.trim()) {
+        return "Enter the family engagement email.";
+      }
     }
     return "";
   }

@@ -681,7 +681,7 @@ export async function notifyTransportationChange(args: {
         html: companyMail.html,
       },
       {
-        label: "school",
+        label: "family engagement",
         to: schoolDesk,
         subject: `Bus update — ${args.student.fullName}`,
         text,
@@ -878,6 +878,7 @@ export async function notifyRouteRequest(args: {
   parentEmail?: string;
   busCompanyEmail: string;
   teacherEmail?: string;
+  coordinatorEmail?: string;
   address: string;
   emergency: string;
 }): Promise<ChangeNotice> {
@@ -912,9 +913,11 @@ export async function notifyRouteRequest(args: {
   const parent = uniqueEmails([args.parentEmail]);
   const company = uniqueEmails([args.busCompanyEmail]);
   const teachers = uniqueEmails([args.teacherEmail]);
+  const school = uniqueEmails([args.coordinatorEmail]);
   if (!parent.length) skipped.push("parent email (optional — skipped)");
   if (!company.length) skipped.push("bus company (email required)");
   if (!teachers.length) skipped.push("teacher (not on this request)");
+  if (!school.length) skipped.push("family engagement (email required)");
   if (!smtpConfigured()) {
     skipped.push("email is not configured");
   } else {
@@ -939,6 +942,13 @@ export async function notifyRouteRequest(args: {
         subject: parentMail.subject,
         text: parentMail.text,
         html: parentMail.html,
+      },
+      {
+        label: "family engagement",
+        to: school,
+        subject: companyMail.subject,
+        text: companyMail.text,
+        html: companyMail.html,
       },
     ];
 

@@ -319,18 +319,19 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   if (!busCompanyEmail) {
     return { ok: false as const, error: "Bus company email is required." };
   }
+  if (!coordinatorEmail) {
+    return { ok: false as const, error: "Family engagement email is required." };
+  }
   // Desk email prefs can wait — keep Submit on the student change only.
   after(() =>
     Promise.all([
       saveSchoolBusCompanyEmail(user.schoolId, busCompanyEmail).catch(
         () => undefined,
       ),
-      coordinatorEmail || frontDeskEmail
-        ? saveSchoolDeskNotifyEmails(user.schoolId, {
-            coordinatorEmail,
-            frontDeskEmail,
-          }).catch(() => undefined)
-        : Promise.resolve(),
+      saveSchoolDeskNotifyEmails(user.schoolId, {
+        coordinatorEmail,
+        frontDeskEmail,
+      }).catch(() => undefined),
     ]).then(
       () => undefined,
       () => undefined,
@@ -582,8 +583,8 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
       parentEmail: parentEmail || undefined,
       teacherEmail,
       busCompanyEmail,
-      notifySchool: false,
-      schoolEmails: [],
+      notifySchool: Boolean(coordinatorEmail),
+      schoolEmails: coordinatorEmail ? [coordinatorEmail] : [],
     }),
   );
 
@@ -1046,6 +1047,9 @@ export async function requestRoute(input: RouteRequestInput) {
   if (!busCompanyEmail) {
     return { ok: false as const, error: "Enter the bus company email." };
   }
+  if (!coordinatorEmail) {
+    return { ok: false as const, error: "Enter the family engagement email." };
+  }
   if (!address) return { ok: false as const, error: "Enter the student address." };
   if (!grade) return { ok: false as const, error: "Enter the grade." };
 
@@ -1236,6 +1240,7 @@ export async function requestRoute(input: RouteRequestInput) {
       parentEmail: parentEmail || undefined,
       busCompanyEmail,
       teacherEmail,
+      coordinatorEmail,
       address,
       emergency,
     }),
@@ -1306,18 +1311,19 @@ export async function requestDiscontinueTransportation(input: {
   if (!busCompanyEmail) {
     return { ok: false as const, error: "Bus company email is required." };
   }
+  if (!coordinatorEmail) {
+    return { ok: false as const, error: "Family engagement email is required." };
+  }
 
   after(() =>
     Promise.all([
       saveSchoolBusCompanyEmail(user.schoolId, busCompanyEmail).catch(
         () => undefined,
       ),
-      coordinatorEmail || frontDeskEmail
-        ? saveSchoolDeskNotifyEmails(user.schoolId, {
-            coordinatorEmail,
-            frontDeskEmail,
-          }).catch(() => undefined)
-        : Promise.resolve(),
+      saveSchoolDeskNotifyEmails(user.schoolId, {
+        coordinatorEmail,
+        frontDeskEmail,
+      }).catch(() => undefined),
     ]).then(
       () => undefined,
       () => undefined,
@@ -1386,8 +1392,8 @@ export async function requestDiscontinueTransportation(input: {
       parentEmail,
       teacherEmail,
       busCompanyEmail,
-      notifySchool: false,
-      schoolEmails: [],
+      notifySchool: Boolean(coordinatorEmail),
+      schoolEmails: coordinatorEmail ? [coordinatorEmail] : [],
     }),
   );
 
@@ -1536,8 +1542,8 @@ export async function confirmDiscontinueTransportation(input: {
       parentEmail: emails.parentEmail || undefined,
       teacherEmail: emails.teacherEmail,
       busCompanyEmail: emails.busCompanyEmail,
-      notifySchool: false,
-      schoolEmails: [],
+      notifySchool: Boolean(emails.coordinatorEmail),
+      schoolEmails: emails.coordinatorEmail ? [emails.coordinatorEmail] : [],
     }),
   );
 
@@ -1982,7 +1988,7 @@ export async function sendAssignedBusNotice(input: {
   const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
   const coordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
   const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
-  const schoolEmails = [coordinatorEmail, frontDeskEmail].filter(Boolean);
+  const schoolEmails = coordinatorEmail ? [coordinatorEmail] : [];
 
   const student = {
     ...loaded.effective,
@@ -2009,8 +2015,8 @@ export async function sendAssignedBusNotice(input: {
     teacherEmail,
     teacherEmails: teacherEmail ? [teacherEmail] : [],
     busCompanyEmail,
-    notifySchool: false,
-    schoolEmails: [],
+    notifySchool: schoolEmails.length > 0,
+    schoolEmails,
   });
 
   revalidatePath("/company");

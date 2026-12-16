@@ -567,8 +567,7 @@ export function ChangeRideAssign({
                       ["parentEmail", "Parent email"],
                       ["teacherEmail", "Teacher email"],
                       ["busCompanyEmail", "Bus company email"],
-                      ["coordinatorEmail", "Bus coordinator email"],
-                      ["frontDeskEmail", "Front desk email"],
+                      ["coordinatorEmail", "Family engagement email"],
                     ] as const
                   ).map(([key, label]) => (
                     <label key={key} className="block text-sm font-semibold">
