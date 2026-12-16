@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { supabaseAdmin } from "./supabase-admin";
 
 export const APP_ORIGIN =
   process.env.NEXT_PUBLIC_APP_URL || "https://www.ampmflow.com";
@@ -42,14 +43,62 @@ export async function ensureSchoolSlugColumn() {
   await slugColumnReady;
 }
 
+type SchoolSlugRow = {
+  id: string;
+  name: string;
+  slug: string | null;
+  logoUrl: string | null;
+};
+
+function schoolSlugRow(row: {
+  id?: string;
+  name?: string;
+  slug?: string | null;
+  logoUrl?: string | null;
+}): SchoolSlugRow | null {
+  if (!row.id || !row.name) return null;
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    slug: row.slug ? String(row.slug) : null,
+    logoUrl: row.logoUrl ? String(row.logoUrl) : null,
+  };
+}
+
+/** found, confirmed missing, or the HTTPS lookup itself failed. */
+async function findSchoolBySlugHttp(
+  slug: string,
+): Promise<SchoolSlugRow | null | "down"> {
+  const sb = supabaseAdmin();
+  if (!sb) return "down";
+  const withLogo = await sb
+    .from("School")
+    .select("id, name, slug, logoUrl")
+    .eq("slug", slug)
+    .maybeSingle();
+  if (!withLogo.error) return schoolSlugRow(withLogo.data || {});
+  const named = await sb
+    .from("School")
+    .select("id, name, slug")
+    .eq("slug", slug)
+    .maybeSingle();
+  if (named.error) return "down";
+  return schoolSlugRow(named.data || {});
+}
+
 export async function findSchoolBySlug(slug: string) {
   const wanted = schoolSlugFromName(slug);
   if (!wanted) return null;
-  const rows = await prisma.$queryRaw<
-    Array<{ id: string; name: string; slug: string | null; logoUrl: string | null }>
-  >`
-    SELECT "id", "name", "slug", "logoUrl" FROM "School" WHERE "slug" = ${wanted}
-  `;
+  const viaHttp = await findSchoolBySlugHttp(wanted).catch(() => "down" as const);
+  if (viaHttp !== "down") return viaHttp;
+  const rows = await Promise.race([
+    prisma.$queryRaw<SchoolSlugRow[]>`
+      SELECT "id", "name", "slug", "logoUrl" FROM "School" WHERE "slug" = ${wanted}
+    `,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("school-lookup-timeout")), 4000),
+    ),
+  ]);
   return rows[0] || null;
 }
 

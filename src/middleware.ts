@@ -23,6 +23,18 @@ function isPublicPath(pathname: string) {
   );
 }
 
+/** Sign-in pages stay open so a bus company session cannot block a school login. */
+function isSignInPath(pathname: string) {
+  return (
+    pathname === "/login" ||
+    pathname.startsWith("/login/") ||
+    pathname === "/buscompany" ||
+    pathname === "/admin" ||
+    pathname === "/s" ||
+    pathname.startsWith("/s/")
+  );
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (
@@ -46,7 +58,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (isPublicPath(pathname)) {
-    if (role && pathname !== "/") {
+    if (role && pathname !== "/" && !isSignInPath(pathname)) {
       const url = request.nextUrl.clone();
       url.pathname =
         role === "TEACHER"

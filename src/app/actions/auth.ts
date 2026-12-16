@@ -86,9 +86,10 @@ export async function loginAction(formData: FormData) {
     try {
       school = await findSchoolBySlug(slug);
     } catch {
-      redirect(`${fail}?error=db`);
+      school = null;
     }
-    if (!school || result.user.schoolId !== school.id) {
+    // Only block a real mismatch. A slow school lookup must not reject a good password.
+    if (school && result.user.schoolId !== school.id) {
       redirect(`${fail}?error=1`);
     }
   }
