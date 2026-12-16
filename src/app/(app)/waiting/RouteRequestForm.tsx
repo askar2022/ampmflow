@@ -3,8 +3,11 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { requestRoute } from "@/app/actions/reception";
-import { bootstrapWaitingEmails } from "@/app/actions/waiting-form";
+import { requestRoute, reviseRouteRequest } from "@/app/actions/reception";
+import {
+  bootstrapWaitingEmails,
+  loadEditableRequest,
+} from "@/app/actions/waiting-form";
 import {
   NotificationRecipients,
   RequestWizardFrame,
@@ -16,10 +19,16 @@ import { formatPhonePlus } from "@/lib/phone-format";
 const GRADES = ["K", "1", "2", "3", "4", "5", "6", "7", "8"];
 const STEPS = ["Student information", "Contact & address", "Review & submit"];
 
-export function RouteRequestForm() {
+export function RouteRequestForm({
+  editRequestId = "",
+}: {
+  editRequestId?: string;
+}) {
   const router = useRouter();
   const submitting = useRef(false);
+  const editing = Boolean(editRequestId);
   const [step, setStep] = useState(1);
+  const [editReady, setEditReady] = useState(!editRequestId);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [grade, setGrade] = useState("");
@@ -57,6 +66,46 @@ export function RouteRequestForm() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!editRequestId) return;
+    let cancelled = false;
+    loadEditableRequest(editRequestId)
+      .then((draft) => {
+        if (cancelled) return;
+        if (!draft || draft.kind !== "route") {
+          setError("This request could not be opened for editing.");
+          setEditReady(true);
+          return;
+        }
+        setFirstName(draft.firstName);
+        setLastName(draft.lastName);
+        setGrade(draft.grade);
+        setTeacherName(draft.teacherName);
+        setSped(draft.sped);
+        setAddress(draft.address);
+        setEmergencyContact(draft.emergencyContact);
+        setNotify((current) => ({
+          ...current,
+          parentEmail: draft.parentEmail || current.parentEmail,
+          parentPhone: formatPhonePlus(draft.parentPhone || current.parentPhone),
+          teacherEmail: draft.teacherEmail || current.teacherEmail,
+          busCompanyEmail: draft.busCompanyEmail || current.busCompanyEmail,
+          coordinatorEmail: draft.coordinatorEmail || current.coordinatorEmail,
+          frontDeskEmail: draft.frontDeskEmail || current.frontDeskEmail,
+        }));
+        setEditReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError("This request could not be opened for editing.");
+          setEditReady(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editRequestId]);
+
   function validate(current: number) {
     if (current === 1) {
       if (!firstName.trim() || !lastName.trim()) {
@@ -91,7 +140,7 @@ export function RouteRequestForm() {
     if (submitting.current || pending) return;
     submitting.current = true;
     start(async () => {
-      const result = await requestRoute({
+      const requestInput = {
         firstName,
         lastName,
         grade,
@@ -105,13 +154,20 @@ export function RouteRequestForm() {
         address,
         emergencyContact,
         sped,
-      });
+      };
+      const result = editRequestId
+        ? await reviseRouteRequest({ ...requestInput, requestId: editRequestId })
+        : await requestRoute(requestInput);
       submitting.current = false;
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setMessage(result.message);
+      if (editRequestId) {
+        router.push("/changes");
+        return;
+      }
       router.refresh();
     });
   }
@@ -120,14 +176,16 @@ export function RouteRequestForm() {
     <div className="space-y-4">
       <div>
         <Link
-          href="/waiting"
+          href={editing ? "/changes" : "/waiting"}
           className="text-sm font-semibold text-navy underline-offset-2 hover:underline"
         >
-          ← All request types
+          {editing ? "← Open requests" : "← All request types"}
         </Link>
         <h1 className="mt-2 font-serif text-4xl text-navy">New route request</h1>
         <p className="mt-2 max-w-2xl text-muted">
-          For students who are new to the school and need a bus or van.
+          {editing
+            ? "Correct any step, then submit. This updates the request already sent."
+            : "For students who are new to the school and need a bus or van."}
         </p>
       </div>
 
@@ -140,18 +198,22 @@ export function RouteRequestForm() {
         backLabel={step === 1 ? "Cancel" : "Back"}
         nextLabel={
           pending
-            ? "Sending…"
+            ? "Saving…"
+            : !editReady
+              ? "Loading…"
             : step === 3
-              ? "Submit request"
+              ? editing
+                ? "Save request"
+                : "Submit request"
               : step === 1
                 ? "Next: Contact & Address"
                 : "Next: Review"
         }
-        nextDisabled={pending}
+        nextDisabled={pending || !editReady}
         onBack={() => {
           setError("");
           if (step === 1) {
-            router.push("/waiting");
+            router.push(editing ? "/changes" : "/waiting");
             return;
           }
           setStep((value) => value - 1);

@@ -105,8 +105,8 @@ async function attachDaycare(
       data: {
         schoolId,
         line1: street || "Daycare address pending",
-        city: "Minneapolis",
-        state: "MN",
+        city: "",
+        state: "",
         zip: "",
         label: "daycare",
       },
@@ -119,7 +119,7 @@ async function attachDaycare(
     await prisma.address
       .update({
         where: { id: daycare.addressId },
-        data: { line1: street },
+        data: { line1: street, city: "", state: "", zip: "" },
       })
       .catch(() => undefined);
   }
@@ -554,6 +554,8 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
           currentRide,
           daycareSchedule,
           note: combinedNote || note || "",
+          startDate: input.startDate || "",
+          endDate: input.endDate || "",
           familyGroupId: input.familyGroupId || "",
           emails: requestNotifyEmailsPayload({
             parentEmail,
@@ -1674,6 +1676,547 @@ export async function correctSubmittedRequestAddress(input: {
   revalidatePath("/company");
   revalidatePath("/dashboard");
   return { ok: true as const };
+}
+
+async function moveRequestRide(
+  fromId: string,
+  toId: string,
+  trips: string[],
+  userId: string,
+  moveVehicle: boolean,
+) {
+  if (!fromId || fromId === toId) return;
+  const rows = await prisma.transportationAssignment.findMany({
+    where: { studentId: fromId, trip: { in: trips.length ? trips : ["AM", "PM"] } },
+  });
+  for (const row of rows) {
+    await prisma.transportationAssignment.upsert({
+      where: { studentId_trip: { studentId: toId, trip: row.trip } },
+      create: {
+        studentId: toId,
+        trip: row.trip,
+        type: row.type,
+        destination: row.destination,
+        busRouteId: row.busRouteId,
+        daycareId: row.daycareId,
+        customAddressId: row.customAddressId,
+        waitingForAssignment: row.waitingForAssignment,
+        notes: row.notes,
+        pickupTime: row.pickupTime,
+        effectiveStart: row.effectiveStart,
+        effectiveEnd: row.effectiveEnd,
+        updatedById: userId,
+      },
+      update: {
+        type: row.type,
+        destination: row.destination,
+        busRouteId: row.busRouteId,
+        daycareId: row.daycareId,
+        customAddressId: row.customAddressId,
+        waitingForAssignment: row.waitingForAssignment,
+        notes: row.notes,
+        pickupTime: row.pickupTime,
+        updatedById: userId,
+      },
+    });
+    await prisma.transportationAssignment
+      .delete({ where: { id: row.id } })
+      .catch(() => undefined);
+  }
+  await prisma.temporaryChange
+    .updateMany({
+      where: {
+        studentId: fromId,
+        undone: false,
+        ...(trips.length ? { trip: { in: trips } } : {}),
+      },
+      data: { studentId: toId },
+    })
+    .catch(() => undefined);
+  if (moveVehicle) {
+    const from = await prisma.student.findUnique({
+      where: { id: fromId },
+      select: { vehicleId: true },
+    });
+    if (from?.vehicleId) {
+      await prisma.student.update({
+        where: { id: toId },
+        data: { vehicleId: from.vehicleId },
+      });
+      await prisma.student.update({
+        where: { id: fromId },
+        data: { vehicleId: null },
+      });
+    }
+  }
+}
+
+/** School reopens the original steps and corrects a request already sent. */
+export async function reviseReceptionChange(
+  input: ReceptionChangeInput & { requestId: string },
+) {
+  const user = await getSession();
+  if (!user) return { ok: false as const, error: "Please sign in." };
+  if (!["FRONT_DESK", "COORDINATOR", "ADMINISTRATOR"].includes(user.role)) {
+    return { ok: false as const, error: "You cannot edit this request." };
+  }
+  const request = await prisma.changeRequest.findFirst({
+    where: { id: input.requestId, schoolId: user.schoolId },
+    select: {
+      id: true,
+      studentId: true,
+      status: true,
+      payload: true,
+    },
+  });
+  if (!request) return { ok: false as const, error: "Request not found." };
+
+  const parentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
+  const parentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
+  const parentEmail = usableOpsEmail(input.parentEmail || "");
+  const teacherEmail = usableTeacherEmail(input.teacherEmail || "");
+  const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
+  const coordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
+  const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
+  if (!parentSmsNumbers(parentPhone, parentPhone2).length) {
+    return { ok: false as const, error: "Primary 1 phone is required so we can text the change." };
+  }
+  if (!teacherEmail) return { ok: false as const, error: "Teacher email is required." };
+  if (!busCompanyEmail) {
+    return { ok: false as const, error: "Bus company email is required." };
+  }
+  if (!coordinatorEmail) {
+    return { ok: false as const, error: "Family engagement email is required." };
+  }
+  if (input.destination === "DAYCARE" && !input.daycareName?.trim()) {
+    return { ok: false as const, error: "Enter the daycare name." };
+  }
+  if (input.destination === "DAYCARE" && !input.daycareAddress?.trim()) {
+    return { ok: false as const, error: "Enter the daycare address." };
+  }
+  if (input.destination === "CUSTOM" && !input.customAddress?.trim()) {
+    return { ok: false as const, error: "Enter the new drop-off address." };
+  }
+
+  let existingPayload: Record<string, unknown> = {};
+  try {
+    existingPayload = request.payload ? JSON.parse(request.payload) : {};
+  } catch {
+    existingPayload = {};
+  }
+  const targetIds = [
+    ...new Set(
+      [input.studentId, ...(input.siblingIds || [])].filter(Boolean),
+    ),
+  ];
+  const familyGroupId =
+    String(existingPayload.familyGroupId || "") ||
+    (targetIds.length > 1 ? randomUUID() : "");
+  const related = await prisma.changeRequest.findMany({
+    where: {
+      schoolId: user.schoolId,
+      status: { in: ["PENDING", "NEEDS_CLARIFICATION", "COMPLETED"] },
+    },
+    select: { id: true, studentId: true, status: true, payload: true },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  const group = related.filter((row) => {
+    if (row.id === request.id) return true;
+    try {
+      const parsed = row.payload ? JSON.parse(row.payload) : {};
+      return familyGroupId && parsed.familyGroupId === familyGroupId;
+    } catch {
+      return false;
+    }
+  });
+
+  const used = new Set<string>();
+  const corrected = await writeRequestCorrection({
+    requestId: request.id,
+    studentId: input.studentId,
+    previousStudentId: request.studentId,
+    moveVehicle: request.status === "COMPLETED",
+    familyGroupId,
+    input: {
+      ...input,
+      parentPhone,
+      parentPhone2,
+      parentEmail,
+      teacherEmail,
+      busCompanyEmail,
+      coordinatorEmail,
+      frontDeskEmail,
+    },
+    userId: user.id,
+    userName: user.name,
+    schoolId: user.schoolId,
+    basePayload: existingPayload,
+  });
+  if (!corrected.ok) return corrected;
+  used.add(request.id);
+
+  for (const studentId of targetIds) {
+    if (studentId === input.studentId) continue;
+    const existing = group.find(
+      (row) => row.studentId === studentId && !used.has(row.id),
+    );
+    if (existing) {
+      let siblingPayload: Record<string, unknown> = {};
+      try {
+        siblingPayload = existing.payload ? JSON.parse(existing.payload) : {};
+      } catch {
+        siblingPayload = {};
+      }
+      const siblingEmails = parseRequestNotifyEmails(existing.payload);
+      const siblingLoaded = await loadStudent(studentId);
+      const siblingTeacher =
+        usableTeacherEmail(siblingEmails.teacherEmail) ||
+        usableTeacherEmail(siblingLoaded?.effective.teacherEmail || "") ||
+        teacherEmail;
+      const saved = await writeRequestCorrection({
+        requestId: existing.id,
+        studentId,
+        previousStudentId: existing.studentId,
+        moveVehicle: existing.status === "COMPLETED",
+        familyGroupId,
+        input: {
+          ...input,
+          studentId,
+          parentPhone,
+          parentPhone2,
+          parentEmail,
+          teacherEmail: siblingTeacher,
+          busCompanyEmail,
+          coordinatorEmail,
+          frontDeskEmail,
+        },
+        userId: user.id,
+        userName: user.name,
+        schoolId: user.schoolId,
+        basePayload: siblingPayload,
+      });
+      if (!saved.ok) return saved;
+      used.add(existing.id);
+      continue;
+    }
+    const siblingLoaded = await loadStudent(studentId);
+    const created = await saveReceptionChange({
+      ...input,
+      studentId,
+      siblingIds: undefined,
+      familyGroupId,
+      confirmReplaceChange: true,
+      parentPhone,
+      parentPhone2,
+      parentEmail,
+      teacherEmail:
+        usableTeacherEmail(siblingLoaded?.effective.teacherEmail || "") ||
+        teacherEmail,
+      busCompanyEmail,
+      coordinatorEmail,
+      frontDeskEmail,
+    });
+    if (!created.ok) return created;
+  }
+
+  for (const extra of group) {
+    if (used.has(extra.id)) continue;
+    if (extra.status === "PENDING" || extra.status === "NEEDS_CLARIFICATION") {
+      await prisma.changeRequest
+        .update({
+          where: { id: extra.id },
+          data: { status: "CANCELLED" },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  revalidatePath("/changes");
+  revalidatePath("/company");
+  revalidatePath("/dashboard");
+  revalidatePath("/waiting");
+  return {
+    ok: true as const,
+    waiting: true,
+    message: "Request updated. The bus company will see this correction.",
+    sent: [] as string[],
+    skipped: [] as string[],
+  };
+}
+
+async function writeRequestCorrection(args: {
+  requestId: string;
+  studentId: string;
+  previousStudentId: string | null;
+  moveVehicle: boolean;
+  familyGroupId: string;
+  input: ReceptionChangeInput;
+  userId: string;
+  userName: string;
+  schoolId: string;
+  basePayload: Record<string, unknown>;
+}) {
+  const loaded = await loadStudent(args.studentId);
+  if (!loaded || loaded.record.schoolId !== args.schoolId) {
+    return { ok: false as const, error: "Select a student at this school." };
+  }
+  const input = args.input;
+  const trips = input.trips?.length ? input.trips : (["PM"] as Trip[]);
+  await moveRequestRide(
+    args.previousStudentId || "",
+    args.studentId,
+    trips,
+    args.userId,
+    args.moveVehicle,
+  );
+  if (
+    args.previousStudentId &&
+    args.previousStudentId !== args.studentId &&
+    input.destination === "DAYCARE"
+  ) {
+    await prisma.student
+      .update({
+        where: { id: args.previousStudentId },
+        data: { daycareId: null },
+      })
+      .catch(() => undefined);
+  }
+
+  const parentPhone = input.parentPhone?.trim() || "";
+  const parentPhone2 = input.parentPhone2?.trim() || "";
+  await prisma.$executeRaw`
+    UPDATE "Student"
+    SET "parentEmail" = ${input.parentEmail || loaded.effective.parentEmail || ""},
+        "parentPhone" = ${parentPhone || loaded.effective.parentPhone},
+        "parentPhone2" = ${parentPhone2}
+    WHERE "id" = ${args.studentId}
+  `.catch(() => undefined);
+
+  let daycareId = loaded.record.daycareId;
+  if (input.destination === "DAYCARE") {
+    daycareId = await attachDaycare(
+      args.schoolId,
+      args.studentId,
+      input.daycareName || loaded.effective.daycareName || "Daycare",
+      input.daycareAddress || "",
+      input.daycarePhone || "",
+    );
+    await prisma.transportationAssignment
+      .updateMany({
+        where: { studentId: args.studentId, destination: "DAYCARE" },
+        data: { daycareId },
+      })
+      .catch(() => undefined);
+  } else if (input.customAddress?.trim()) {
+    const address = input.customAddress.trim();
+    const customIds = await prisma.transportationAssignment.findMany({
+      where: { studentId: args.studentId, customAddressId: { not: null } },
+      select: { customAddressId: true },
+    });
+    const ids = [
+      ...new Set(
+        customIds
+          .map((row) => row.customAddressId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    if (!ids.length && loaded.record.homeAddressId) ids.push(loaded.record.homeAddressId);
+    for (const addressId of ids) {
+      await saveCorrectedAddressLine(addressId, address).catch(() => undefined);
+    }
+  }
+
+  const daycareDays =
+    input.destination === "DAYCARE" ? normalizeWeekdays(input.daycareDays) : [];
+  const currentRide =
+    String(args.basePayload.currentRide || "").trim() || "current bus/van";
+  const daycareName =
+    input.daycareName?.trim() || loaded.effective.daycareName || "Daycare";
+  const daycareSchedule =
+    input.destination === "DAYCARE"
+      ? daycareScheduleSummary({ daycareDays, daycareName, currentRide })
+      : "";
+  const when =
+    input.duration === "DATE_RANGE" && input.startDate && input.endDate
+      ? `${input.startDate} – ${input.endDate}`
+      : durationLabel(input.duration);
+  const note = input.note?.trim() || "";
+  const student = loaded.effective;
+  const requestDetail =
+    input.destination === "DAYCARE"
+      ? daycareSchedule || daycareName
+      : input.customAddress?.trim() || "New address";
+  const title =
+    input.destination === "DAYCARE"
+      ? `Daycare change — ${student.fullName}`
+      : `Address change — ${student.fullName}`;
+  const payload = {
+    ...args.basePayload,
+    destination: input.destination,
+    duration: input.duration,
+    trips,
+    daycareName: input.destination === "DAYCARE" ? daycareName : "",
+    daycareAddress:
+      input.destination === "DAYCARE" ? input.daycareAddress?.trim() || "" : "",
+    daycarePhone:
+      input.destination === "DAYCARE" ? input.daycarePhone?.trim() || "" : "",
+    customAddress:
+      input.destination === "CUSTOM" ? input.customAddress?.trim() || "" : "",
+    correctedAddress:
+      input.destination === "DAYCARE"
+        ? input.daycareAddress?.trim() || ""
+        : input.customAddress?.trim() || "",
+    daycareDays,
+    daycareSchedule,
+    currentRide,
+    note,
+    startDate: input.startDate || "",
+    endDate: input.endDate || "",
+    familyGroupId: args.familyGroupId,
+    emails: requestNotifyEmailsPayload({
+      parentEmail: input.parentEmail,
+      parentPhone,
+      parentPhone2,
+      teacherEmail: input.teacherEmail,
+      busCompanyEmail: input.busCompanyEmail,
+      coordinatorEmail: input.coordinatorEmail,
+      frontDeskEmail: input.frontDeskEmail,
+    }),
+  };
+  await prisma.changeRequest.update({
+    where: { id: args.requestId },
+    data: {
+      studentId: args.studentId,
+      trip: trips.join("+"),
+      title,
+      details: [requestDetail, planLine(student, trips), when, note, `Updated by ${args.userName}.`]
+        .filter(Boolean)
+        .join(" · "),
+      payload: JSON.stringify(payload),
+    },
+  });
+  return { ok: true as const };
+}
+
+export async function reviseRouteRequest(
+  input: RouteRequestInput & { requestId: string },
+) {
+  const user = await getSession();
+  if (!user) return { ok: false as const, error: "Please sign in." };
+  if (!["FRONT_DESK", "COORDINATOR", "ADMINISTRATOR"].includes(user.role)) {
+    return { ok: false as const, error: "You cannot edit this request." };
+  }
+  const request = await prisma.changeRequest.findFirst({
+    where: { id: input.requestId, schoolId: user.schoolId },
+    select: { id: true, studentId: true, payload: true },
+  });
+  if (!request?.studentId) {
+    return { ok: false as const, error: "Request not found." };
+  }
+  const firstName = input.firstName.trim();
+  const lastName = input.lastName.trim();
+  const grade = input.grade.trim();
+  const teacherName = input.teacherName.trim();
+  const parentPhone = formatPhonePlus(input.parentPhone.trim());
+  const parentEmail = usableOpsEmail(input.parentEmail || "");
+  const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
+  const teacherEmail = usableTeacherEmail(input.teacherEmail || "");
+  const coordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
+  const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
+  const address = input.address.trim();
+  const emergency = input.emergencyContact.trim();
+  if (!firstName || !lastName) {
+    return { ok: false as const, error: "Enter the student’s first and last name." };
+  }
+  if (!grade) return { ok: false as const, error: "Enter the grade." };
+  if (!parentPhone) return { ok: false as const, error: "Enter the Primary 1 phone." };
+  if (!address) return { ok: false as const, error: "Enter the student address." };
+  if (!busCompanyEmail) {
+    return { ok: false as const, error: "Enter the bus company email." };
+  }
+  if (!coordinatorEmail) {
+    return { ok: false as const, error: "Enter the family engagement email." };
+  }
+
+  const loaded = await loadStudent(request.studentId);
+  if (!loaded || loaded.record.schoolId !== user.schoolId) {
+    return { ok: false as const, error: "Request not found." };
+  }
+  const nextNotes = withSpedTag(loaded.record.notes || "", Boolean(input.sped));
+  await prisma.student.update({
+    where: { id: loaded.record.id },
+    data: {
+      firstName,
+      lastName,
+      grade: grade || loaded.record.grade,
+      parentPhone,
+      notes: nextNotes,
+    },
+  });
+  await prisma.$executeRaw`
+    UPDATE "Student"
+    SET "parentEmail" = ${parentEmail || loaded.effective.parentEmail || ""},
+        "emergencyName" = ${emergency},
+        "emergencyPhone" = ${emergency}
+    WHERE "id" = ${loaded.record.id}
+  `.catch(() => undefined);
+  if (address && loaded.record.homeAddressId) {
+    await saveCorrectedAddressLine(loaded.record.homeAddressId, address).catch(
+      () => undefined,
+    );
+  }
+  if (teacherName) {
+    await prisma.teacher
+      .updateMany({
+        where: { classroomId: loaded.effective.classroomId },
+        data: { name: teacherName, ...(teacherEmail ? { email: teacherEmail } : {}) },
+      })
+      .catch(() => undefined);
+  }
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = request.payload ? JSON.parse(request.payload) : {};
+  } catch {
+    payload = {};
+  }
+  payload.kind = "ROUTE_REQUEST";
+  payload.sped = Boolean(input.sped);
+  payload.emails = requestNotifyEmailsPayload({
+    parentEmail,
+    parentPhone,
+    teacherEmail,
+    busCompanyEmail,
+    coordinatorEmail,
+    frontDeskEmail,
+  });
+  await prisma.changeRequest.update({
+    where: { id: request.id },
+    data: {
+      title: `Request for route — ${firstName} ${lastName}`,
+      details: [
+        grade ? `Grade ${grade}` : "",
+        teacherName,
+        parentPhone,
+        parentEmail,
+        address,
+        emergency,
+        input.sped ? "SPED student" : "",
+        `Updated by ${user.name}.`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      payload: JSON.stringify(payload),
+    },
+  });
+  revalidatePath("/changes");
+  revalidatePath("/company");
+  revalidatePath("/dashboard");
+  revalidatePath("/waiting");
+  return {
+    ok: true as const,
+    message: "Request updated. The bus company will see this correction.",
+  };
 }
 
 export async function assignRequestedBus(input: {

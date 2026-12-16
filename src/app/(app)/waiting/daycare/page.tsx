@@ -6,16 +6,18 @@ export const dynamic = "force-dynamic";
 export default async function WaitingDaycarePage({
   searchParams,
 }: {
-  searchParams: Promise<{ student?: string }>;
+  searchParams: Promise<{ student?: string; edit?: string }>;
 }) {
   const session = await getSession();
   if (!session) return null;
-  const { student: startStudentId = "" } = await searchParams;
+  const { student: startStudentId = "", edit: editRequestId = "" } =
+    await searchParams;
 
   return (
     <StudentChangeRequestForm
       kind="daycare"
       initialStudentId={startStudentId}
+      editRequestId={editRequestId}
       canPermanent={
         session.role === "ADMINISTRATOR" || session.role === "COORDINATOR"
       }

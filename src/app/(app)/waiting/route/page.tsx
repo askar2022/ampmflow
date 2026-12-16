@@ -4,8 +4,13 @@ import { RouteRequestForm } from "../RouteRequestForm";
 export const dynamic = "force-dynamic";
 
 /** Paint the form immediately — bus company email loads in the client. */
-export default async function WaitingRoutePage() {
+export default async function WaitingRoutePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ edit?: string }>;
+}) {
   const session = await getSession();
   if (!session) return null;
-  return <RouteRequestForm />;
+  const { edit: editRequestId = "" } = await searchParams;
+  return <RouteRequestForm editRequestId={editRequestId} />;
 }

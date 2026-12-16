@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Bus,
   CalendarDays,
@@ -14,7 +14,6 @@ import {
   Search,
   UserMinus,
 } from "lucide-react";
-import { correctSubmittedRequestAddress } from "@/app/actions/reception";
 import type { SchoolOpenRequestView } from "@/lib/school-open-requests";
 
 export type RequestRecordRow = {
@@ -61,117 +60,14 @@ function isDiscontinueKind(kind?: string) {
   return /discontinue|removal/i.test(kind || "");
 }
 
-function editableAddress(view: SchoolOpenRequestView) {
-  if (/daycare/i.test(view.title || "")) return view.daycareAddress || "";
-  return view.customAddress || view.homeAddress || "";
-}
-
-function EditAddressButton({
-  requestId,
-  studentName,
-  current,
-}: {
-  requestId: string;
-  studentName: string;
-  current: string;
-}) {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState(current);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState("");
-  const [pending, start] = useTransition();
-
-  function save() {
-    setError("");
-    setSaved("");
-    start(async () => {
-      const result = await correctSubmittedRequestAddress({
-        requestId,
-        address: value,
-      });
-      if (!result.ok) {
-        setError(result.error);
-        return;
-      }
-      setSaved("Address saved. The bus company will see the correction.");
-      router.refresh();
-    });
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => {
-          setValue(current);
-          setError("");
-          setSaved("");
-          setOpen(true);
-        }}
-        className="mt-1.5 ml-1.5 inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-xs font-semibold text-navy shadow-sm hover:bg-paper"
-      >
-        <Pencil className="h-3.5 w-3.5 text-muted" strokeWidth={2.2} />
-        Edit address
-      </button>
-      {open ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-navy/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={`edit-address-${requestId}`}
-          onClick={() => setOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl bg-card p-6 shadow-lg"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h3
-              id={`edit-address-${requestId}`}
-              className="font-serif text-3xl text-navy"
-            >
-              Edit address
-            </h3>
-            <p className="mt-2 text-sm text-muted">
-              {studentName}. Save the address the family gave you. A new
-              request is not required.
-            </p>
-            <textarea
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-              rows={3}
-              className="mt-4 w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm font-medium text-navy"
-            />
-            {error ? (
-              <p className="mt-2 text-sm font-semibold text-red">{error}</p>
-            ) : null}
-            {saved ? (
-              <p className="mt-2 text-sm font-semibold text-emerald-700">
-                {saved}
-              </p>
-            ) : null}
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={pending}
-                onClick={save}
-                className="min-h-[44px] rounded-full bg-navy px-5 text-sm font-semibold text-white disabled:opacity-60"
-              >
-                {pending ? "Saving…" : "Save address"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="min-h-[44px] rounded-full border border-line px-5 text-sm font-semibold"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
+function editHref(row: RequestRecordRow) {
+  const kind = requestTitle(row);
+  const base = /daycare/i.test(kind)
+    ? "/waiting/daycare"
+    : /route/i.test(kind)
+      ? "/waiting/route"
+      : "/waiting/address";
+  return `${base}?edit=${encodeURIComponent(row.id)}`;
 }
 
 function ViewRequestButton({
@@ -571,11 +467,16 @@ export function RequestRecordTable({
                                   view={row.view}
                                 />
                                 {discontinue ? null : (
-                                  <EditAddressButton
-                                    requestId={row.id}
-                                    studentName={row.name}
-                                    current={editableAddress(row.view)}
-                                  />
+                                  <Link
+                                    href={editHref(row)}
+                                    className="mt-1.5 ml-1.5 inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-xs font-semibold text-navy shadow-sm hover:bg-paper"
+                                  >
+                                    <Pencil
+                                      className="h-3.5 w-3.5 text-muted"
+                                      strokeWidth={2.2}
+                                    />
+                                    Edit request
+                                  </Link>
                                 )}
                               </span>
                             ) : null}

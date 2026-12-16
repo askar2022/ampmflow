@@ -3,9 +3,13 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveReceptionChange } from "@/app/actions/reception";
+import {
+  reviseReceptionChange,
+  saveReceptionChange,
+} from "@/app/actions/reception";
 import {
   bootstrapWaitingEmails,
+  loadEditableRequest,
   loadWaitingSiblings,
   loadWaitingStudent,
   type WaitingRequestStudent,
@@ -45,11 +49,13 @@ const ADDRESS_STEPS = [
 export function StudentChangeRequestForm({
   kind,
   initialStudentId = "",
+  editRequestId = "",
   canPermanent = false,
 }: {
   kind: "daycare" | "address";
   students?: WaitingRequestStudent[];
   initialStudentId?: string;
+  editRequestId?: string;
   busCompanyEmail?: string;
   coordinatorEmail?: string;
   frontDeskEmail?: string;
@@ -94,6 +100,8 @@ export function StudentChangeRequestForm({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
+  const [editReady, setEditReady] = useState(!editRequestId);
+  const editing = Boolean(editRequestId);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,6 +128,72 @@ export function StudentChangeRequestForm({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialStudentId]);
+
+  useEffect(() => {
+    if (!editRequestId) return;
+    let cancelled = false;
+    loadEditableRequest(editRequestId)
+      .then(async (draft) => {
+        if (cancelled) return;
+        if (!draft || draft.kind !== kind) {
+          setError("This request could not be opened for editing.");
+          setEditReady(true);
+          return;
+        }
+        const student = draft.studentId
+          ? await loadWaitingStudent(draft.studentId)
+          : null;
+        if (cancelled) return;
+        if (student) {
+          const family = await loadWaitingSiblings(student.id).catch(() => [student]);
+          const extra: WaitingRequestStudent[] = [];
+          for (const id of draft.siblingIds) {
+            if (family.some((row) => row.id === id)) continue;
+            const row = await loadWaitingStudent(id);
+            if (row) extra.push(row);
+          }
+          if (cancelled) return;
+          setSelected(student);
+          setSiblings([...(family.length ? family : [student]), ...extra]);
+        }
+        setIncludedIds(
+          [draft.studentId, ...draft.siblingIds].filter(Boolean),
+        );
+        setTrips(draft.trips.length ? draft.trips : ["PM"]);
+        setDuration(draft.duration);
+        setStartDate(draft.startDate);
+        setEndDate(draft.endDate);
+        setConfirmPermanent(draft.duration === "PERMANENT");
+        setDaycareName(draft.daycareName);
+        setDaycareAddress(draft.daycareAddress);
+        setDaycarePhone(draft.daycarePhone);
+        setDaycareDays(draft.daycareDays.length ? draft.daycareDays : []);
+        setCustomAddress(draft.customAddress);
+        setNote(draft.note);
+        setNotify((current) => ({
+          ...current,
+          parentEmail: draft.parentEmail || current.parentEmail,
+          parentPhone: formatPhonePlus(draft.parentPhone || current.parentPhone),
+          parentPhone2: formatPhonePlus(
+            draft.parentPhone2 || current.parentPhone2 || "",
+          ),
+          teacherEmail: draft.teacherEmail || current.teacherEmail,
+          busCompanyEmail: draft.busCompanyEmail || current.busCompanyEmail,
+          coordinatorEmail: draft.coordinatorEmail || current.coordinatorEmail,
+          frontDeskEmail: draft.frontDeskEmail || current.frontDeskEmail,
+        }));
+        setEditReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError("This request could not be opened for editing.");
+          setEditReady(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editRequestId, kind]);
 
   function choose(student: WaitingRequestStudent) {
     setSelected(student);
@@ -216,14 +290,13 @@ export function StudentChangeRequestForm({
     submitting.current = true;
     start(async () => {
       try {
-        const result = await Promise.race([
-          saveReceptionChange({
+        const requestInput = {
             studentId: selected.id,
             siblingIds:
               kind === "daycare"
                 ? includedIds.filter((id) => id !== selected.id)
                 : undefined,
-            destination: kind === "daycare" ? "DAYCARE" : "CUSTOM",
+            destination: kind === "daycare" ? "DAYCARE" as const : "CUSTOM" as const,
             trips,
             duration,
             startDate,
@@ -243,7 +316,11 @@ export function StudentChangeRequestForm({
             note,
             confirmPermanent,
             confirmReplaceChange: confirmReplace,
-          }),
+          };
+        const result = await Promise.race([
+          editRequestId
+            ? reviseReceptionChange({ ...requestInput, requestId: editRequestId })
+            : saveReceptionChange(requestInput),
           new Promise<never>((_, reject) =>
             window.setTimeout(
               () => reject(new Error("timeout")),
@@ -263,6 +340,10 @@ export function StudentChangeRequestForm({
         }
         setMessage(result.message);
         setConfirmReplace(false);
+        if (editRequestId) {
+          router.push("/changes");
+          return;
+        }
         router.refresh();
       } catch (err) {
         submitting.current = false;
@@ -282,12 +363,18 @@ export function StudentChangeRequestForm({
     <div className="space-y-4">
       <div>
         <Link
-          href="/waiting"
+          href={editing ? "/changes" : "/waiting"}
           className="text-sm font-semibold text-navy underline-offset-2 hover:underline"
         >
-          ← All request types
+          {editing ? "← Open requests" : "← All request types"}
         </Link>
         <h1 className="mt-2 font-serif text-4xl text-navy">{title}</h1>
+        {editing ? (
+          <p className="mt-2 max-w-2xl text-muted">
+            Correct any step, then submit. This updates the request already
+            sent. A new request is not created.
+          </p>
+        ) : null}
       </div>
 
       <RequestWizardFrame
@@ -299,18 +386,22 @@ export function StudentChangeRequestForm({
         backLabel={step === 1 ? "Cancel" : "Back"}
         nextLabel={
           pending
-            ? "Sending…"
+            ? "Saving…"
+            : !editReady
+              ? "Loading…"
             : confirmReplace && step === 4
               ? "Yes, replace change"
               : step === 4
-                ? "Submit request"
+                ? editing
+                  ? "Save request"
+                  : "Submit request"
                 : "Continue"
         }
-        nextDisabled={pending}
+        nextDisabled={pending || !editReady}
         onBack={() => {
           setError("");
           if (step === 1) {
-            router.push("/waiting");
+            router.push(editing ? "/changes" : "/waiting");
             return;
           }
           setStep((value) => value - 1);
@@ -322,8 +413,31 @@ export function StudentChangeRequestForm({
           <StudentSearch
             selected={selected}
             onSelect={(student) => {
-              if (student) choose(student);
-              else {
+              if (student) {
+                const keepDaycare = editing
+                  ? {
+                      daycareName,
+                      daycareAddress,
+                      daycarePhone,
+                      daycareDays,
+                      customAddress,
+                      trips,
+                      duration,
+                      notify,
+                    }
+                  : null;
+                choose(student);
+                if (keepDaycare) {
+                  setDaycareName(keepDaycare.daycareName);
+                  setDaycareAddress(keepDaycare.daycareAddress);
+                  setDaycarePhone(keepDaycare.daycarePhone);
+                  setDaycareDays(keepDaycare.daycareDays);
+                  setCustomAddress(keepDaycare.customAddress);
+                  setTrips(keepDaycare.trips);
+                  setDuration(keepDaycare.duration);
+                  setNotify(keepDaycare.notify);
+                }
+              } else {
                 setSelected(null);
                 setSiblings([]);
                 setIncludedIds([]);

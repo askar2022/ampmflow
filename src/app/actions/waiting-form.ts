@@ -2,10 +2,14 @@
 
 import { getSession } from "@/lib/auth";
 import { todayKey } from "@/lib/dates";
+import { normalizeWeekdays, type WeekdayCode } from "@/lib/daycare-days";
 import { loadSchoolEmailsHttp } from "@/lib/desk-http";
 import { isDatabaseConfigured, prisma } from "@/lib/prisma";
+import { parseRequestNotifyEmails } from "@/lib/request-notify-emails";
+import { isSpedNotes } from "@/lib/sped";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadDeskStudents } from "@/lib/transportation";
+import type { DurationType, Trip } from "@/lib/types";
 
 export type WaitingRequestStudent = {
   id: string;
@@ -166,4 +170,195 @@ export async function loadWaitingSiblings(studentId: string) {
 export async function bootstrapWaitingForm() {
   const emails = await bootstrapWaitingEmails();
   return { ...emails, students: [] as WaitingRequestStudent[] };
+}
+
+export type EditableRequestDraft = {
+  requestId: string;
+  kind: "daycare" | "address" | "route";
+  studentId: string;
+  siblingIds: string[];
+  trips: Trip[];
+  duration: DurationType;
+  startDate: string;
+  endDate: string;
+  daycareName: string;
+  daycareAddress: string;
+  daycarePhone: string;
+  daycareDays: WeekdayCode[];
+  customAddress: string;
+  note: string;
+  parentPhone: string;
+  parentPhone2: string;
+  parentEmail: string;
+  teacherEmail: string;
+  busCompanyEmail: string;
+  coordinatorEmail: string;
+  frontDeskEmail: string;
+  firstName: string;
+  lastName: string;
+  grade: string;
+  teacherName: string;
+  address: string;
+  emergencyContact: string;
+  sped: boolean;
+};
+
+function draftKind(title: string, payload: Record<string, unknown>) {
+  const blob = `${title} ${JSON.stringify(payload)}`;
+  if (/ROUTE_REQUEST|request for route|new route/i.test(blob)) return "route" as const;
+  if (
+    payload.destination === "DAYCARE" ||
+    payload.daycareName ||
+    /daycare/i.test(title)
+  ) {
+    return "daycare" as const;
+  }
+  return "address" as const;
+}
+
+function asDuration(value: unknown): DurationType {
+  if (value === "TODAY" || value === "DATE_RANGE" || value === "PERMANENT") {
+    return value;
+  }
+  return "PERMANENT";
+}
+
+function asTrips(value: unknown): Trip[] {
+  const trips = Array.isArray(value)
+    ? value.filter((trip): trip is Trip => trip === "AM" || trip === "PM")
+    : [];
+  return trips.length ? trips : ["PM"];
+}
+
+function addressLine(address?: {
+  line1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+} | null) {
+  if (!address?.line1) return "";
+  if (!address.city) return address.line1;
+  return [address.line1, address.city, address.state, address.zip]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Prefill the original wizard when the school edits a request already sent. */
+export async function loadEditableRequest(
+  requestId: string,
+): Promise<EditableRequestDraft | null> {
+  const session = await getSession();
+  if (!session || !requestId || requestId.startsWith("temp-")) return null;
+  const request = await prisma.changeRequest
+    .findFirst({
+      where: { id: requestId, schoolId: session.schoolId },
+      select: {
+        id: true,
+        studentId: true,
+        title: true,
+        details: true,
+        payload: true,
+      },
+    })
+    .catch(() => null);
+  if (!request) return null;
+
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = request.payload ? JSON.parse(request.payload) : {};
+  } catch {
+    payload = {};
+  }
+  const emails = parseRequestNotifyEmails(request.payload);
+  const kind = draftKind(request.title, payload);
+  const familyGroupId = String(payload.familyGroupId || "");
+  let siblingIds: string[] = [];
+  if (familyGroupId) {
+    const related = await prisma.changeRequest
+      .findMany({
+        where: {
+          schoolId: session.schoolId,
+          status: { in: ["PENDING", "NEEDS_CLARIFICATION", "COMPLETED"] },
+        },
+        select: { id: true, studentId: true, payload: true },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      })
+      .catch(() => []);
+    siblingIds = [
+      ...new Set(
+        related
+          .filter((row) => {
+            if (!row.studentId || row.studentId === request.studentId) return false;
+            try {
+              const parsed = row.payload ? JSON.parse(row.payload) : {};
+              return parsed.familyGroupId === familyGroupId;
+            } catch {
+              return false;
+            }
+          })
+          .map((row) => row.studentId as string),
+      ),
+    ];
+  }
+
+  const range = `${request.details || ""}`.match(
+    /(\d{4}-\d{2}-\d{2})\s*[–-]\s*(\d{4}-\d{2}-\d{2})/,
+  );
+  const student = request.studentId
+    ? await prisma.student
+        .findFirst({
+          where: { id: request.studentId, schoolId: session.schoolId },
+          select: {
+            firstName: true,
+            lastName: true,
+            grade: true,
+            notes: true,
+            emergencyName: true,
+            emergencyPhone: true,
+            homeAddress: {
+              select: { line1: true, city: true, state: true, zip: true },
+            },
+            classroom: {
+              select: { teachers: { select: { name: true }, take: 1 } },
+            },
+          },
+        })
+        .catch(() => null)
+    : null;
+
+  return {
+    requestId: request.id,
+    kind,
+    studentId: request.studentId || "",
+    siblingIds,
+    trips: asTrips(payload.trips),
+    duration: asDuration(payload.duration),
+    startDate: String(payload.startDate || range?.[1] || ""),
+    endDate: String(payload.endDate || range?.[2] || ""),
+    daycareName: String(payload.daycareName || ""),
+    daycareAddress: String(
+      payload.daycareAddress || payload.correctedAddress || "",
+    ),
+    daycarePhone: String(payload.daycarePhone || ""),
+    daycareDays: normalizeWeekdays(payload.daycareDays),
+    customAddress: String(
+      payload.customAddress || payload.correctedAddress || payload.address || "",
+    ),
+    note: String(payload.note || ""),
+    parentPhone: emails.parentPhone,
+    parentPhone2: emails.parentPhone2,
+    parentEmail: emails.parentEmail,
+    teacherEmail: emails.teacherEmail,
+    busCompanyEmail: emails.busCompanyEmail,
+    coordinatorEmail: emails.coordinatorEmail,
+    frontDeskEmail: emails.frontDeskEmail,
+    firstName: student?.firstName || "",
+    lastName: student?.lastName || "",
+    grade: String(student?.grade || "").replace(/^grade\s+/i, ""),
+    teacherName: student?.classroom?.teachers?.[0]?.name || "",
+    address: addressLine(student?.homeAddress),
+    emergencyContact: student?.emergencyName || student?.emergencyPhone || "",
+    sped: isSpedNotes(student?.notes),
+  };
 }
