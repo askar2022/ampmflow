@@ -8,7 +8,6 @@ import {
   CalendarDays,
   Check,
   CircleCheck,
-  MapPin,
   Pencil,
   Sun,
   Sunset,
@@ -200,6 +199,7 @@ export function ChangeRideAssign({
     if (fromSchool.length) return fromSchool;
     return isDaycareRequest ? ["MO", "TU", "WE", "TH"] : [];
   });
+  const [address, setAddress] = useState(sitting);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
   const [assignSaving, setAssignSaving] = useState(false);
@@ -221,6 +221,7 @@ export function ChangeRideAssign({
     setTypedVehicle("");
     setAmPickup("");
     setPmPickup("");
+    setAddress(sitting);
     setDaycareDays(
       fromSchool.length
         ? fromSchool
@@ -365,6 +366,7 @@ export function ChangeRideAssign({
         amPickupTime: amPickup.trim(),
         pmPickupTime: pmPickup.trim(),
         daycareDays,
+        address: address.trim(),
       });
       submittingRef.current = false;
       setAssignSaving(false);
@@ -736,12 +738,19 @@ export function ChangeRideAssign({
                               {destinationName}
                             </p>
                           ) : null}
-                          {sitting ? (
-                            <p className="mt-1 flex items-start gap-1.5 text-sm text-muted">
-                              <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
-                              {sitting}
-                            </p>
-                          ) : null}
+                          <label className="mt-2 block text-sm font-semibold text-navy">
+                            Address
+                            <span className="mt-0.5 block text-xs font-normal text-muted">
+                              Correct it here if the school typed the wrong
+                              address. No new request is needed.
+                            </span>
+                            <textarea
+                              value={address}
+                              onChange={(event) => setAddress(event.target.value)}
+                              rows={2}
+                              className="mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm font-medium text-navy"
+                            />
+                          </label>
                         </div>
                         <div className="rounded-2xl border border-line px-4 py-3">
                           <p className="text-xs font-semibold uppercase tracking-wide text-muted">
@@ -994,7 +1003,7 @@ export function ChangeRideAssign({
                             ["Grade", grade],
                             ["Request", requestType],
                             ["Destination", destinationName],
-                            ["Address", sitting || "—"],
+                            ["Address", address.trim() || "—"],
                             [
                               "Daycare days",
                               daycareDays.length

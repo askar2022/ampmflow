@@ -1574,6 +1574,8 @@ export async function assignRequestedBus(input: {
   pmPickupTime?: string;
   /** Company-confirmed daycare weekdays (other days stay on current bus/van). */
   daycareDays?: WeekdayCode[];
+  /** Corrected stop address when the school typed it wrong. */
+  address?: string;
 }) {
   const user = await getSession();
   if (!user) return { ok: false as const, error: "Please sign in." };
@@ -1853,6 +1855,48 @@ export async function assignRequestedBus(input: {
   } catch {
     parsedPayload = {};
   }
+  const correctedAddress = (input.address || "").trim();
+  if (correctedAddress) {
+    const isDaycare =
+      parsedPayload.destination === "DAYCARE" ||
+      Boolean(parsedPayload.daycareName) ||
+      Boolean(parsedPayload.daycareAddress);
+    parsedPayload.correctedAddress = correctedAddress;
+    if (isDaycare) parsedPayload.daycareAddress = correctedAddress;
+    else {
+      parsedPayload.address = correctedAddress;
+      parsedPayload.customAddress = correctedAddress;
+    }
+    const located = await prisma.student.findUnique({
+      where: { id: studentId },
+      select: {
+        homeAddressId: true,
+        daycare: { select: { addressId: true } },
+      },
+    });
+    const addressId = isDaycare
+      ? located?.daycare?.addressId || located?.homeAddressId
+      : located?.homeAddressId;
+    if (addressId) {
+      await prisma.address
+        .update({
+          where: { id: addressId },
+          data: {
+            line1: correctedAddress,
+            city: "",
+            state: "",
+            zip: "",
+          },
+        })
+        .catch(() => undefined);
+      after(() =>
+        ensureAddressGeoColumns()
+          .then(() => geocodeAndSaveAddress(addressId))
+          .catch(() => undefined),
+      );
+    }
+  }
+
   const currentRide =
     String(parsedPayload.currentRide || "").trim() || "current bus/van";
   const daycareName =
@@ -1889,6 +1933,14 @@ export async function assignRequestedBus(input: {
         },
       })
       .catch(() => undefined);
+  } else if (correctedAddress && request?.id) {
+    payloadText = JSON.stringify(parsedPayload);
+    await prisma.changeRequest
+      .update({
+        where: { id: request.id },
+        data: { payload: payloadText },
+      })
+      .catch(() => undefined);
   }
 
   const nextLabel = [
@@ -1904,6 +1956,7 @@ export async function assignRequestedBus(input: {
       : "",
     trips.includes("AM") && amPickup ? `AM pickup ${amPickup}.` : "",
     trips.includes("PM") && pmPickup ? `PM pickup ${pmPickup}.` : "",
+    correctedAddress ? `Address: ${correctedAddress}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
