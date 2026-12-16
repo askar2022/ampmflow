@@ -545,10 +545,7 @@ export function ChangeRideAssign({
         type="button"
         onClick={() => {
           resetForm();
-          if (companyAssigned) {
-            applySavedAssignment();
-            setStep(4);
-          }
+          if (companyAssigned) applySavedAssignment();
           setOpen(true);
           setDone(false);
         }}
