@@ -302,17 +302,18 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
     return { ok: false as const, error: "Choose morning, afternoon, or both." };
   }
 
-  const loaded = await loadStudent(input.studentId);
-  if (!loaded || loaded.record.schoolId !== user.schoolId) {
+  const loaded = await loadStudent(input.studentId).catch(() => null);
+  if (loaded && loaded.record.schoolId !== user.schoolId) {
     return { ok: false as const, error: "Student not found." };
   }
 
-  const alreadyChanged =
-    loaded.effective.am.source === "TODAY" ||
-    loaded.effective.am.source === "DATE_RANGE" ||
-    loaded.effective.pm.source === "TODAY" ||
-    loaded.effective.pm.source === "DATE_RANGE";
-  if (alreadyChanged && !input.confirmReplaceChange) {
+  const alreadyChanged = loaded
+    ? loaded.effective.am.source === "TODAY" ||
+      loaded.effective.am.source === "DATE_RANGE" ||
+      loaded.effective.pm.source === "TODAY" ||
+      loaded.effective.pm.source === "DATE_RANGE"
+    : false;
+  if (loaded && alreadyChanged && !input.confirmReplaceChange) {
     return {
       ok: false as const,
       needsConfirm: true as const,
@@ -334,7 +335,7 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
   const parentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
   const parentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
-  const previous = planLine(loaded.effective, input.trips);
+  const previous = loaded ? planLine(loaded.effective, input.trips) : "";
 
   if (!parentSmsNumbers(parentPhone, parentPhone2).length) {
     return { ok: false as const, error: "Primary 1 phone is required so we can text the change." };
@@ -439,6 +440,10 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
       sent: [] as string[],
       skipped: [] as string[],
     };
+  }
+
+  if (!loaded) {
+    return { ok: false as const, error: "Student not found." };
   }
 
   // Desk email prefs can wait — keep Submit on the student change only.
@@ -1872,6 +1877,88 @@ export async function reviseReceptionChange(
   if (!user) return { ok: false as const, error: "Please sign in." };
   if (!["FRONT_DESK", "COORDINATOR", "ADMINISTRATOR"].includes(user.role)) {
     return { ok: false as const, error: "You cannot edit this request." };
+  }
+  const editParentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
+  const editParentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
+  const editParentEmail = usableOpsEmail(input.parentEmail || "");
+  const editTeacherEmail = usableTeacherEmail(input.teacherEmail || "");
+  const editBusCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
+  const editCoordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
+  const editFrontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
+  const edited = await submitSchoolRequestHttp({
+    user,
+    requestId: input.requestId,
+    studentId: input.studentId,
+    destination: input.destination,
+    trips: input.trips,
+    duration: input.duration,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    customAddress: input.customAddress,
+    daycareName: input.daycareName,
+    daycareAddress: input.daycareAddress,
+    daycarePhone: input.daycarePhone,
+    daycareDays: input.daycareDays,
+    parentPhone: editParentPhone,
+    parentPhone2: editParentPhone2,
+    parentEmail: editParentEmail,
+    teacherEmail: editTeacherEmail,
+    busCompanyEmail: editBusCompanyEmail,
+    coordinatorEmail: editCoordinatorEmail,
+    frontDeskEmail: editFrontDeskEmail,
+    note: input.note?.trim() || "",
+    confirmPermanent: input.confirmPermanent,
+    confirmReplaceChange: true,
+    familyGroupId: input.familyGroupId,
+  }).catch((error: unknown) => ({
+    ok: false as const,
+    error:
+      error instanceof Error && error.message
+        ? error.message.slice(0, 220)
+        : "Could not send the request. Try again.",
+  }));
+  if (edited) {
+    if (!edited.ok) return edited;
+    try {
+      scheduleChangeNotify(() =>
+        notifyTransportationChange({
+          user,
+          student: edited.student,
+          trips: input.trips,
+          previous: edited.previous,
+          next: edited.next,
+          when: edited.when,
+          note: edited.note,
+          waiting: true,
+          destination: input.destination,
+          parentSms:
+            input.destination === "DAYCARE"
+              ? "daycare-request"
+              : input.destination === "CUSTOM"
+                ? "address-request"
+                : "ride-request",
+          parentEmail: editParentEmail || undefined,
+          teacherEmail: editTeacherEmail,
+          teacherEmails: [editTeacherEmail],
+          busCompanyEmail: editBusCompanyEmail,
+          notifySchool: Boolean(editCoordinatorEmail),
+          schoolEmails: editCoordinatorEmail ? [editCoordinatorEmail] : [],
+        }),
+      );
+    } catch {
+      // The bus company already has the correction.
+    }
+    revalidatePath("/changes");
+    revalidatePath("/company");
+    revalidatePath("/dashboard");
+    revalidatePath("/waiting");
+    return {
+      ok: true as const,
+      waiting: true,
+      message: "Submitted to the bus company.",
+      sent: [] as string[],
+      skipped: [] as string[],
+    };
   }
   const request = await prisma.changeRequest.findFirst({
     where: { id: input.requestId, schoolId: user.schoolId },

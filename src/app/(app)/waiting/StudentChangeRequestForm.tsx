@@ -471,15 +471,13 @@ function choose(student: WaitingRequestStudent) {
         backLabel={step === 1 ? "Cancel" : "Back"}
         nextLabel={
           pending
-            ? "Saving…"
+            ? "Submitting…"
             : !editReady
               ? "Loading…"
             : confirmReplace && step === 4
               ? "Yes, replace change"
               : step === 4
-                ? editing
-                  ? "Save request"
-                  : "Submit request"
+                ? "Submit to bus company"
                 : "Continue"
         }
         nextDisabled={pending || !editReady}

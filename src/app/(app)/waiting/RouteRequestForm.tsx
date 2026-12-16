@@ -209,13 +209,11 @@ export function RouteRequestForm({
         backLabel={step === 1 ? "Cancel" : "Back"}
         nextLabel={
           pending
-            ? "Saving…"
+            ? "Submitting…"
             : !editReady
               ? "Loading…"
             : step === 3
-              ? editing
-                ? "Save request"
-                : "Submit request"
+              ? "Submit to bus company"
               : step === 1
                 ? "Next: Contact & Address"
                 : "Next: Review"

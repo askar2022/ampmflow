@@ -42,6 +42,8 @@ type SaveArgs = {
   confirmPermanent?: boolean;
   confirmReplaceChange?: boolean;
   familyGroupId?: string;
+  /** Update this open request instead of creating another one. */
+  requestId?: string;
 };
 
 export type SchoolRequestHttpResult =
@@ -123,7 +125,43 @@ export async function submitSchoolRequestHttp(
   }
   if (!student) return { ok: false, error: "Student not found." };
 
-  if (!args.confirmReplaceChange) {
+  let existingPayload: Record<string, unknown> = {};
+  if (args.requestId) {
+    const { data: openRequest, error: openError } = await db
+      .from("ChangeRequest")
+      .select("id, status, payload")
+      .eq("id", args.requestId)
+      .eq("schoolId", args.user.schoolId)
+      .maybeSingle();
+    if (openError) {
+      return {
+        ok: false,
+        error: publicDbError(openError, "Could not open this request."),
+      };
+    }
+    if (!openRequest) return { ok: false, error: "Request not found." };
+    if (
+      openRequest.status !== "PENDING" &&
+      openRequest.status !== "NEEDS_CLARIFICATION"
+    ) {
+      return {
+        ok: false,
+        error:
+          "The bus company already assigned this request. It can no longer be edited.",
+      };
+    }
+    if (openRequest.payload && typeof openRequest.payload === "object") {
+      existingPayload = openRequest.payload as Record<string, unknown>;
+    } else if (openRequest.payload) {
+      try {
+        existingPayload = JSON.parse(String(openRequest.payload));
+      } catch {
+        existingPayload = {};
+      }
+    }
+  }
+
+  if (!args.confirmReplaceChange && !args.requestId) {
     const { data: temps, error: tempError } = await db
       .from("TemporaryChange")
       .select("id")
@@ -463,28 +501,9 @@ export async function submitSchoolRequestHttp(
     }
   }
 
-  const request = await db.from("ChangeRequest").insert({
-    id: randomUUID(),
-    schoolId: args.user.schoolId,
-    studentId: args.studentId,
-    trip: args.trips.join("+"),
-    source: args.user.role,
-    title: requestTitle,
-    details: [
-      requestDetail,
-      when,
-      combinedNote,
-      args.destination === "DAYCARE"
-        ? "Waiting for a daycare route on the selected days."
-        : "Waiting for the bus company to assign this stop.",
-      `Entered by ${args.user.name}.`,
-    ]
-      .filter(Boolean)
-      .join(" · "),
-    status: "PENDING",
-    busNumber: null,
-    companyNote: "",
-    payload: JSON.stringify({
+  const familyGroupId =
+    args.familyGroupId || String(existingPayload.familyGroupId || "");
+  const requestPayload = JSON.stringify({
       destination: args.destination,
       duration: args.duration,
       trips: args.trips,
@@ -499,7 +518,7 @@ export async function submitSchoolRequestHttp(
       note: combinedNote || args.note || "",
       startDate: args.startDate || "",
       endDate: args.endDate || "",
-      familyGroupId: args.familyGroupId || "",
+      familyGroupId,
       emails: requestNotifyEmailsPayload({
         parentEmail: args.parentEmail,
         parentPhone: args.parentPhone,
@@ -509,13 +528,51 @@ export async function submitSchoolRequestHttp(
         coordinatorEmail: args.coordinatorEmail,
         frontDeskEmail: args.frontDeskEmail,
       }),
-    }),
-    createdById: args.user.id,
-    reviewedById: null,
-    reviewedAt: null,
-    createdAt: stamp,
-    updatedAt: stamp,
-  });
+    });
+  const details = [
+    requestDetail,
+    when,
+    combinedNote,
+    args.destination === "DAYCARE"
+      ? "Waiting for a daycare route on the selected days."
+      : "Waiting for the bus company to assign this stop.",
+    args.requestId
+      ? `Updated by ${args.user.name}.`
+      : `Entered by ${args.user.name}.`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const request = args.requestId
+    ? await db
+        .from("ChangeRequest")
+        .update({
+          studentId: args.studentId,
+          trip: args.trips.join("+"),
+          title: requestTitle,
+          details,
+          payload: requestPayload,
+          updatedAt: stamp,
+        })
+        .eq("id", args.requestId)
+        .eq("schoolId", args.user.schoolId)
+    : await db.from("ChangeRequest").insert({
+        id: randomUUID(),
+        schoolId: args.user.schoolId,
+        studentId: args.studentId,
+        trip: args.trips.join("+"),
+        source: args.user.role,
+        title: requestTitle,
+        details,
+        status: "PENDING",
+        busNumber: null,
+        companyNote: "",
+        payload: requestPayload,
+        createdById: args.user.id,
+        reviewedById: null,
+        reviewedAt: null,
+        createdAt: stamp,
+        updatedAt: stamp,
+      });
   if (request.error) {
     return {
       ok: false,
