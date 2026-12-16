@@ -144,6 +144,21 @@ function requestFromChange(row: {
   return { title: "Transportation request", summary: requestFor(row.student) };
 }
 
+function streetFromStudent(student: EffectiveStudent) {
+  const where = sittingWhere(student);
+  if (
+    !where ||
+    /^(bus or van|new request|daycare|new address|current bus\/van)$/i.test(
+      where.trim(),
+    )
+  ) {
+    return student.daycareAddress && student.daycareAddress !== "—"
+      ? student.daycareAddress
+      : "";
+  }
+  return where;
+}
+
 function sittingWhere(student: EffectiveStudent) {
   for (const plan of [student.pm, student.am]) {
     if (plan.destination === "DAYCARE") {
@@ -305,9 +320,16 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
     let daycareDays: ReturnType<typeof normalizeWeekdays> = [];
     let familyGroupId = "";
     let payloadTrips: Trip[] = [];
+    let submittedAddress = "";
     try {
       const payload = row.payload ? JSON.parse(row.payload) : null;
       familyGroupId = String(payload?.familyGroupId || "");
+      submittedAddress = String(
+        payload?.daycareAddress ||
+          payload?.customAddress ||
+          payload?.correctedAddress ||
+          "",
+      ).trim();
       if (Array.isArray(payload?.trips)) {
         payloadTrips = payload.trips.filter(
           (trip: unknown): trip is Trip => trip === "AM" || trip === "PM",
@@ -342,7 +364,7 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
       request: requestInfo.summary,
       daycareSchedule: daycareSchedule || undefined,
       daycareDays: daycareDays.length ? daycareDays : undefined,
-      sitting: sittingWhere(student),
+      sitting: submittedAddress || streetFromStudent(student),
       requestDate: formatDateTime(requestedAt),
       requestDateKey: schoolLocalTime(requestedAt).dateKey,
       effectiveDate: companyEffectiveDate(student, used),

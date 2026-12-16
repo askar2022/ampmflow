@@ -256,11 +256,24 @@ export async function loadDeskStudentsHttp(
             }>,
           }),
       daycareIds.length
-        ? settle<{ id: string; name: string; phone: string }>(
-            db.from("Daycare").select("id, name, phone").in("id", daycareIds),
+        ? settle<{
+            id: string;
+            name: string;
+            phone: string;
+            addressId: string;
+          }>(
+            db
+              .from("Daycare")
+              .select("id, name, phone, addressId")
+              .in("id", daycareIds),
           )
         : Promise.resolve({
-            data: [] as Array<{ id: string; name: string; phone: string }>,
+            data: [] as Array<{
+              id: string;
+              name: string;
+              phone: string;
+              addressId: string;
+            }>,
           }),
       settle<PlanRow>(
         db
@@ -288,6 +301,22 @@ export async function loadDeskStudentsHttp(
     }
   }
   const addressById = new Map(addresses.data.map((row) => [row.id, row] as const));
+  const daycareAddressIds = [
+    ...new Set(
+      daycares.data
+        .map((row) => row.addressId)
+        .filter((id) => id && !addressById.has(id)),
+    ),
+  ];
+  if (daycareAddressIds.length) {
+    const extra = await db
+      .from("Address")
+      .select("id, line1, city, state, zip")
+      .in("id", daycareAddressIds);
+    for (const row of extra.data || []) {
+      if (row?.id) addressById.set(row.id, row);
+    }
+  }
   const daycareById = new Map(daycares.data.map((row) => [row.id, row] as const));
   const routeById = new Map(
     routes.data.map((row) => [row.id, row.number] as const),
@@ -304,6 +333,9 @@ export async function loadDeskStudentsHttp(
       : undefined;
     const home = row.homeAddressId ? addressById.get(row.homeAddressId) : undefined;
     const daycare = row.daycareId ? daycareById.get(row.daycareId) : undefined;
+    const daycareStreet = daycare?.addressId
+      ? addressById.get(daycare.addressId)
+      : undefined;
     const am = assignmentByKey.get(`${row.id}:AM`);
     const pm = assignmentByKey.get(`${row.id}:PM`);
     return {
@@ -321,7 +353,7 @@ export async function loadDeskStudentsHttp(
       emergencyPhone: row.emergencyPhone || "",
       homeAddress: formatAddress(home),
       daycareName: daycare?.name || null,
-      daycareAddress: null,
+      daycareAddress: daycareStreet ? formatAddress(daycareStreet) : null,
       daycarePhone: daycare?.phone || null,
       classroomId: row.classroomId || "",
       classroomName: classroomName.get(row.classroomId || "") || "Unassigned",

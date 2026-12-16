@@ -808,6 +808,7 @@ export function ChangeRideAssign({
                               value={address}
                               onChange={(event) => setAddress(event.target.value)}
                               rows={2}
+                              placeholder="Daycare street address"
                               className="mt-1 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm font-medium text-navy"
                             />
                           </label>

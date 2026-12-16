@@ -215,7 +215,11 @@ async function loadCompanyOpenRequestsHttp(
       busNumber: (row.busNumber as string | null) || null,
       title: String(row.title || ""),
       details: String(row.details || ""),
-      payload: (row.payload as string | null) || null,
+      payload: row.payload
+        ? typeof row.payload === "string"
+          ? row.payload
+          : JSON.stringify(row.payload)
+        : null,
     });
   }
   return result.sort(

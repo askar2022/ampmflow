@@ -309,11 +309,13 @@ export function CompanyBoard({
 
   const waitingCount = desk.rows.filter((row) => !isCompleted(row)).length;
   const completedCount = desk.rows.length - waitingCount;
-  const visibleRows = desk.rows.filter((row) => {
-    if (filter === "waiting") return !isCompleted(row);
-    if (filter === "completed") return isCompleted(row);
-    return true;
-  });
+  const visibleRows = desk.rows
+    .filter((row) => {
+      if (filter === "waiting") return !isCompleted(row);
+      if (filter === "completed") return isCompleted(row);
+      return true;
+    })
+    .sort((a, b) => Number(isCompleted(a)) - Number(isCompleted(b)));
 
   const cards = [
     {
