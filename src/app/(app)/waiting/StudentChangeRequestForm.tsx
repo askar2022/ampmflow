@@ -168,6 +168,9 @@ export function StudentChangeRequestForm({
     if (current === 2 && kind === "daycare" && !daycareName.trim()) {
       return "Enter the daycare name.";
     }
+    if (current === 2 && kind === "daycare" && !daycareAddress.trim()) {
+      return "Enter the daycare address.";
+    }
     if (current === 2 && kind === "address" && !customAddress.trim()) {
       return "Enter the new drop-off address.";
     }
@@ -396,7 +399,7 @@ export function StudentChangeRequestForm({
               />
             </label>
             <label className="text-sm font-semibold sm:col-span-2">
-              Daycare address
+              Daycare address *
               <input
                 value={daycareAddress}
                 onChange={(event) => setDaycareAddress(event.target.value)}

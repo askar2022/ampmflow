@@ -382,6 +382,9 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
           "Choose which school days go to daycare. Other days stay on the current bus or van.",
       };
     }
+    if (!input.daycareAddress?.trim()) {
+      return { ok: false as const, error: "Enter the daycare address." };
+    }
     if (input.daycareName?.trim() || input.daycareAddress?.trim()) {
       await attachDaycare(
         user.schoolId,
