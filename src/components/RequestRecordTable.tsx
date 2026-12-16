@@ -466,7 +466,7 @@ export function RequestRecordTable({
                                   studentName={row.name}
                                   view={row.view}
                                 />
-                                {discontinue ? null : (
+                                {discontinue || !row.waiting ? null : (
                                   <Link
                                     href={editHref(row)}
                                     className="mt-1.5 ml-1.5 inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-xs font-semibold text-navy shadow-sm hover:bg-paper"

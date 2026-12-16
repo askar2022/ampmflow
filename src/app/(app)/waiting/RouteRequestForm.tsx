@@ -73,7 +73,9 @@ export function RouteRequestForm({
       .then((draft) => {
         if (cancelled) return;
         if (!draft || draft.kind !== "route") {
-          setError("This request could not be opened for editing.");
+          setError(
+            "This request can no longer be edited. The bus company already assigned it.",
+          );
           setEditReady(true);
           return;
         }
@@ -97,7 +99,9 @@ export function RouteRequestForm({
       })
       .catch(() => {
         if (!cancelled) {
-          setError("This request could not be opened for editing.");
+          setError(
+            "This request can no longer be edited. The bus company already assigned it.",
+          );
           setEditReady(true);
         }
       });

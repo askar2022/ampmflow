@@ -32,6 +32,10 @@ export type CompanyRequest = {
   trips: Trip[];
   changed: boolean;
   removal?: boolean;
+  /** Bus or van the company already saved on this request. */
+  assignedVehicle?: string;
+  savedAmPickup?: string;
+  savedPmPickup?: string;
   familyGroupId?: string;
   /** Exact emails the school typed on this request (when stored). */
   notifyEmails?: {
@@ -232,6 +236,9 @@ function RequestActions({
         vans={desk.vans}
         hideVan={desk.hideVan ?? desk.aimSchool}
         companyAssigned={row.changed}
+        assignedVehicle={row.assignedVehicle}
+        savedAmPickup={row.savedAmPickup}
+        savedPmPickup={row.savedPmPickup}
         defaultTrips={row.trips}
         parentEmail={row.notifyEmails?.parentEmail}
         parentPhone={row.notifyEmails?.parentPhone}

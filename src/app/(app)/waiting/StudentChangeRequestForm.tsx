@@ -136,7 +136,9 @@ export function StudentChangeRequestForm({
       .then(async (draft) => {
         if (cancelled) return;
         if (!draft || draft.kind !== kind) {
-          setError("This request could not be opened for editing.");
+          setError(
+            "This request can no longer be edited. The bus company already assigned it.",
+          );
           setEditReady(true);
           return;
         }
@@ -186,7 +188,9 @@ export function StudentChangeRequestForm({
       })
       .catch(() => {
         if (!cancelled) {
-          setError("This request could not be opened for editing.");
+          setError(
+            "This request can no longer be edited. The bus company already assigned it.",
+          );
           setEditReady(true);
         }
       });

@@ -1770,6 +1770,12 @@ export async function reviseReceptionChange(
     },
   });
   if (!request) return { ok: false as const, error: "Request not found." };
+  if (request.status !== "PENDING" && request.status !== "NEEDS_CLARIFICATION") {
+    return {
+      ok: false as const,
+      error: "The bus company already assigned this request. It can no longer be edited.",
+    };
+  }
 
   const parentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
   const parentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
@@ -1836,7 +1842,7 @@ export async function reviseReceptionChange(
     requestId: request.id,
     studentId: input.studentId,
     previousStudentId: request.studentId,
-    moveVehicle: request.status === "COMPLETED",
+    moveVehicle: false,
     familyGroupId,
     input: {
       ...input,
@@ -1862,6 +1868,13 @@ export async function reviseReceptionChange(
       (row) => row.studentId === studentId && !used.has(row.id),
     );
     if (existing) {
+      if (
+        existing.status !== "PENDING" &&
+        existing.status !== "NEEDS_CLARIFICATION"
+      ) {
+        used.add(existing.id);
+        continue;
+      }
       let siblingPayload: Record<string, unknown> = {};
       try {
         siblingPayload = existing.payload ? JSON.parse(existing.payload) : {};
@@ -1878,7 +1891,7 @@ export async function reviseReceptionChange(
         requestId: existing.id,
         studentId,
         previousStudentId: existing.studentId,
-        moveVehicle: existing.status === "COMPLETED",
+        moveVehicle: false,
         familyGroupId,
         input: {
           ...input,
@@ -2109,10 +2122,16 @@ export async function reviseRouteRequest(
   }
   const request = await prisma.changeRequest.findFirst({
     where: { id: input.requestId, schoolId: user.schoolId },
-    select: { id: true, studentId: true, payload: true },
+    select: { id: true, studentId: true, payload: true, status: true },
   });
   if (!request?.studentId) {
     return { ok: false as const, error: "Request not found." };
+  }
+  if (request.status !== "PENDING" && request.status !== "NEEDS_CLARIFICATION") {
+    return {
+      ok: false as const,
+      error: "The bus company already assigned this request. It can no longer be edited.",
+    };
   }
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
@@ -2219,6 +2238,26 @@ export async function reviseRouteRequest(
   };
 }
 
+async function rememberAssignedVehicle(
+  requestId: string | undefined,
+  schoolId: string,
+  assignedLabel: string,
+  userId: string,
+) {
+  if (!requestId || !assignedLabel) return;
+  await prisma.changeRequest
+    .updateMany({
+      where: { id: requestId, schoolId },
+      data: {
+        status: "COMPLETED",
+        busNumber: assignedLabel,
+        reviewedById: userId,
+        reviewedAt: new Date(),
+      },
+    })
+    .catch(() => undefined);
+}
+
 export async function assignRequestedBus(input: {
   requestId?: string;
   studentId?: string;
@@ -2265,6 +2304,7 @@ export async function assignRequestedBus(input: {
             studentId: true,
             schoolId: true,
             payload: true,
+            status: true,
           },
         })
       : Promise.resolve(null),
@@ -2491,6 +2531,8 @@ export async function assignRequestedBus(input: {
     ]);
   }
 
+  await rememberAssignedVehicle(request?.id, schoolId, assignedLabel, user.id);
+
   const companyDaycareDays = normalizeWeekdays(input.daycareDays);
   let payloadText =
     request?.payload ??
@@ -2625,6 +2667,8 @@ export async function assignRequestedBus(input: {
   // Don't block Assign on cache refresh.
   after(() => {
     revalidatePath("/company");
+    revalidatePath("/changes");
+    revalidatePath("/dashboard");
   });
 
   const familyGroupId = String(parsedPayload.familyGroupId || "");
@@ -2632,7 +2676,12 @@ export async function assignRequestedBus(input: {
     const others = await prisma.changeRequest.findMany({
       where: {
         schoolId,
-        status: { in: ["PENDING", "NEEDS_CLARIFICATION"] },
+        status: {
+          in:
+            request.status === "COMPLETED"
+              ? ["PENDING", "NEEDS_CLARIFICATION", "COMPLETED"]
+              : ["PENDING", "NEEDS_CLARIFICATION"],
+        },
         id: { not: request.id },
       },
       select: { id: true, studentId: true, payload: true },

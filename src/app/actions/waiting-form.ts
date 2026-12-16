@@ -258,10 +258,14 @@ export async function loadEditableRequest(
         title: true,
         details: true,
         payload: true,
+        status: true,
       },
     })
     .catch(() => null);
   if (!request) return null;
+  if (request.status !== "PENDING" && request.status !== "NEEDS_CLARIFICATION") {
+    return null;
+  }
 
   let payload: Record<string, unknown> = {};
   try {

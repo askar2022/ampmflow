@@ -7,7 +7,6 @@ import {
   Bus,
   CalendarDays,
   Check,
-  CircleCheck,
   Pencil,
   Sun,
   Sunset,
@@ -140,6 +139,9 @@ export function ChangeRideAssign({
   hideVan = false,
   defaultTrips,
   companyAssigned = false,
+  assignedVehicle = "",
+  savedAmPickup = "",
+  savedPmPickup = "",
   parentEmail = "",
   parentPhone = "",
   parentPhone2 = "",
@@ -164,6 +166,9 @@ export function ChangeRideAssign({
   hideVan?: boolean;
   defaultTrips?: Trip[];
   companyAssigned?: boolean;
+  assignedVehicle?: string;
+  savedAmPickup?: string;
+  savedPmPickup?: string;
   parentEmail?: string;
   parentPhone?: string;
   parentPhone2?: string;
@@ -207,6 +212,29 @@ export function ChangeRideAssign({
   const [nearby, setNearby] = useState<NearbyAssignment | null>(null);
   const nearbyDismissed = useRef(false);
   const submittingRef = useRef(false);
+
+  function applySavedAssignment() {
+    const label = assignedVehicle.trim();
+    if (!label) return;
+    if (/van/i.test(label)) {
+      const name = /^van/i.test(label)
+        ? label.replace(/^van/i, "Van")
+        : `Van ${label}`;
+      setVanNumber(name);
+      setBusNumber("");
+      setTypedVehicle(name);
+    } else if (/3rd/i.test(label)) {
+      setBusNumber(label);
+      setVanNumber("");
+      setTypedVehicle(label);
+    } else {
+      setBusNumber(label.replace(/^bus\s+/i, "").trim());
+      setVanNumber("");
+      setTypedVehicle("");
+    }
+    setAmPickup(savedAmPickup);
+    setPmPickup(savedPmPickup);
+  }
 
   function resetForm() {
     const fromSchool = normalizeWeekdays(daycareDaysProp);
@@ -508,19 +536,18 @@ export function ChangeRideAssign({
         type="button"
         onClick={() => {
           resetForm();
+          if (companyAssigned) applySavedAssignment();
           setOpen(true);
-          setDone(companyAssigned);
+          setDone(false);
         }}
         className={`inline-flex h-10 w-full items-center justify-center gap-2 rounded-[8px] px-3 text-sm font-semibold whitespace-nowrap ${
-          changed ? "bg-green text-white" : "bg-yellow text-white"
+          changed
+            ? "border border-navy/25 bg-white text-navy"
+            : "bg-yellow text-white"
         }`}
       >
-        {changed ? (
-          <CircleCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-        ) : (
-          <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
-        )}
-        {changed ? "Updated" : "Update Request"}
+        <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {changed ? "Edit assignment" : "Update Request"}
       </button>
 
       {open ? (
@@ -716,6 +743,16 @@ export function ChangeRideAssign({
                 <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
                   {step === 1 ? (
                     <div className="space-y-4">
+                      {companyAssigned ? (
+                        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                          This request is already assigned
+                          {assignedVehicle.trim()
+                            ? ` (${assignedVehicle.trim()})`
+                            : ""}
+                          . Change the bus or van if it was wrong, then confirm.
+                          A new request is not created.
+                        </p>
+                      ) : null}
                       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-paper px-4 py-3">
                         <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-green/20 text-sm font-bold text-navy">
                           {initials || "ST"}
@@ -1097,7 +1134,11 @@ export function ChangeRideAssign({
                       onClick={assign}
                       className="rounded-full bg-green px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
                     >
-                      {assignSaving ? "Saving…" : "Confirm Assignment"}
+                      {assignSaving
+                        ? "Saving…"
+                        : companyAssigned
+                          ? "Save correction"
+                          : "Confirm Assignment"}
                     </button>
                   )}
                 </footer>

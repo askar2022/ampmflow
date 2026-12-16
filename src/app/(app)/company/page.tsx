@@ -290,9 +290,15 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
     let daycareSchedule = "";
     let daycareDays: ReturnType<typeof normalizeWeekdays> = [];
     let familyGroupId = "";
+    let payloadTrips: Trip[] = [];
     try {
       const payload = row.payload ? JSON.parse(row.payload) : null;
       familyGroupId = String(payload?.familyGroupId || "");
+      if (Array.isArray(payload?.trips)) {
+        payloadTrips = payload.trips.filter(
+          (trip: unknown): trip is Trip => trip === "AM" || trip === "PM",
+        );
+      }
       daycareDays = normalizeWeekdays(payload?.daycareDays);
       if (daycareDays.length) {
         daycareSchedule =
@@ -326,9 +332,12 @@ async function loadSchoolDesk(school: CompanySchool): Promise<CompanyDesk> {
       requestDateKey: schoolLocalTime(requestedAt).dateKey,
       effectiveDate: companyEffectiveDate(student, used),
       email: companyEmail(student, trips),
-      trips: used,
+      trips: !stillOpen && payloadTrips.length ? payloadTrips : used,
       // Permanent log: completed stays green; unfinished stay yellow.
       changed: !stillOpen,
+      assignedVehicle: stillOpen ? undefined : (busNumber || "").trim() || undefined,
+      savedAmPickup: stillOpen ? undefined : student.am.pickupTime || undefined,
+      savedPmPickup: stillOpen ? undefined : student.pm.pickupTime || undefined,
       removal: requestInfo.title === "Discontinue transportation",
       notifyEmails: requestHasNotifyEmails(notifyEmails)
         ? notifyEmails
