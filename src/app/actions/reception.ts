@@ -53,6 +53,7 @@ import {
   requestHasNotifyEmails,
   requestNotifyEmailsPayload,
 } from "@/lib/request-notify-emails";
+import { formatPhonePlus } from "@/lib/phone-format";
 import { parentSmsNumbers } from "@/lib/sms";
 import { usableTeacherEmail } from "@/lib/teacher-snapshot";
 import type { Destination, DurationType, Trip } from "@/lib/types";
@@ -305,15 +306,12 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
   const coordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
   const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
-  const parentPhone = input.parentPhone?.trim() || "";
-  const parentPhone2 = input.parentPhone2?.trim() || "";
+  const parentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
+  const parentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
   const previous = planLine(loaded.effective, input.trips);
 
   if (!parentSmsNumbers(parentPhone, parentPhone2).length) {
     return { ok: false as const, error: "Primary 1 phone is required so we can text the change." };
-  }
-  if (!parentEmail) {
-    return { ok: false as const, error: "Parent email is required." };
   }
   if (!teacherEmail) {
     return { ok: false as const, error: "Teacher email is required." };
@@ -321,22 +319,18 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   if (!busCompanyEmail) {
     return { ok: false as const, error: "Bus company email is required." };
   }
-  if (!coordinatorEmail) {
-    return { ok: false as const, error: "Bus coordinator email is required." };
-  }
-  if (!frontDeskEmail) {
-    return { ok: false as const, error: "Front Desk email is required." };
-  }
   // Desk email prefs can wait — keep Submit on the student change only.
   after(() =>
     Promise.all([
       saveSchoolBusCompanyEmail(user.schoolId, busCompanyEmail).catch(
         () => undefined,
       ),
-      saveSchoolDeskNotifyEmails(user.schoolId, {
-        coordinatorEmail,
-        frontDeskEmail,
-      }).catch(() => undefined),
+      coordinatorEmail || frontDeskEmail
+        ? saveSchoolDeskNotifyEmails(user.schoolId, {
+            coordinatorEmail,
+            frontDeskEmail,
+          }).catch(() => undefined)
+        : Promise.resolve(),
     ]).then(
       () => undefined,
       () => undefined,
@@ -345,7 +339,7 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   await Promise.all([
     prisma.$executeRaw`
       UPDATE "Student"
-      SET "parentEmail" = ${parentEmail},
+      SET "parentEmail" = ${parentEmail || loaded.effective.parentEmail || ""},
           "parentPhone" = ${parentPhone || loaded.effective.parentPhone},
           "parentPhone2" = ${parentPhone2}
       WHERE "id" = ${input.studentId}
@@ -357,7 +351,8 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
       })
       .catch(() => undefined),
   ]);
-  loaded.effective.parentEmail = parentEmail;
+  loaded.effective.parentEmail =
+    parentEmail || loaded.effective.parentEmail || "";
   loaded.effective.parentPhone = parentPhone || loaded.effective.parentPhone;
   loaded.effective.parentPhone2 = parentPhone2;
   loaded.effective.teacherEmail = teacherEmail;
@@ -460,7 +455,7 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   const student = loaded.effective;
   student.parentPhone = parentPhone || student.parentPhone;
   student.parentPhone2 = parentPhone2;
-  student.parentEmail = parentEmail;
+  student.parentEmail = parentEmail || student.parentEmail || "";
   student.teacherEmail = teacherEmail;
   if (destination === "CUSTOM" && input.customAddress?.trim()) {
     for (const trip of input.trips) {
@@ -584,8 +579,11 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
             : waiting
               ? "ride-request"
               : "assigned",
+      parentEmail: parentEmail || undefined,
       teacherEmail,
       busCompanyEmail,
+      notifySchool: false,
+      schoolEmails: [],
     }),
   );
 
@@ -637,7 +635,9 @@ export async function saveReceptionStudentInfo(input: {
     usableTeacherEmail(loaded.effective.teacherEmail || "") ||
     "";
   const parentPhone =
-    (input.parentPhone || "").trim() || loaded.record.parentPhone || "—";
+    formatPhonePlus((input.parentPhone || "").trim()) ||
+    formatPhonePlus(loaded.record.parentPhone || "") ||
+    "—";
 
   await prisma.student.update({
     where: { id: loaded.record.id },
@@ -847,8 +847,8 @@ export async function removeReceptionStudent(input: {
   const parentEmail = usableOpsEmail(input.parentEmail || "");
   const teacherEmail = usableTeacherEmail(input.teacherEmail || "");
   const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
-  const parentPhone = input.parentPhone?.trim() || "";
-  const parentPhone2 = input.parentPhone2?.trim() || "";
+  const parentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
+  const parentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
   const reason = input.reason.trim();
   const note = input.note?.trim() || "";
   if (!reason) {
@@ -857,7 +857,6 @@ export async function removeReceptionStudent(input: {
   if (!parentSmsNumbers(parentPhone, parentPhone2).length) {
     return { ok: false as const, error: "Primary 1 phone is required so we can text the parent." };
   }
-  if (!parentEmail) return { ok: false as const, error: "Parent email is required." };
   if (!teacherEmail) return { ok: false as const, error: "Teacher email is required." };
   if (!busCompanyEmail) {
     return { ok: false as const, error: "Bus company email is required." };
@@ -868,7 +867,7 @@ export async function removeReceptionStudent(input: {
   );
   await prisma.$executeRaw`
     UPDATE "Student"
-    SET "parentEmail" = ${parentEmail},
+    SET "parentEmail" = ${parentEmail || loaded.effective.parentEmail || ""},
         "parentPhone" = ${parentPhone || loaded.effective.parentPhone},
         "parentPhone2" = ${parentPhone2},
         "active" = false
@@ -876,7 +875,7 @@ export async function removeReceptionStudent(input: {
   `;
 
   const student = loaded.effective;
-  student.parentEmail = parentEmail;
+  student.parentEmail = parentEmail || student.parentEmail || "";
   student.parentPhone = parentPhone || student.parentPhone;
   student.parentPhone2 = parentPhone2;
   const previous = planLine(student, ["AM", "PM"]);
@@ -1031,7 +1030,7 @@ export async function requestRoute(input: RouteRequestInput) {
   const lastName = input.lastName.trim();
   const grade = input.grade.trim();
   const teacherName = input.teacherName.trim();
-  const parentPhone = input.parentPhone.trim();
+  const parentPhone = formatPhonePlus(input.parentPhone.trim());
   const parentEmail = usableOpsEmail(input.parentEmail || "");
   const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
   const teacherEmail = usableTeacherEmail(input.teacherEmail || "");
@@ -1044,7 +1043,6 @@ export async function requestRoute(input: RouteRequestInput) {
     return { ok: false as const, error: "Enter the student’s first and last name." };
   }
   if (!parentPhone) return { ok: false as const, error: "Enter the Primary 1 phone." };
-  if (!parentEmail) return { ok: false as const, error: "Enter the parent email." };
   if (!busCompanyEmail) {
     return { ok: false as const, error: "Enter the bus company email." };
   }
@@ -1108,7 +1106,7 @@ export async function requestRoute(input: RouteRequestInput) {
     }
     await prisma.$executeRaw`
       UPDATE "Student"
-      SET "parentEmail" = ${parentEmail},
+      SET "parentEmail" = ${parentEmail || loaded.effective.parentEmail || ""},
           "emergencyName" = ${emergency},
           "emergencyPhone" = ${emergency}
       WHERE "id" = ${loaded.record.id}
@@ -1235,11 +1233,9 @@ export async function requestRoute(input: RouteRequestInput) {
       grade,
       teacherName,
       parentPhone,
-      parentEmail,
+      parentEmail: parentEmail || undefined,
       busCompanyEmail,
       teacherEmail,
-      coordinatorEmail,
-      frontDeskEmail,
       address,
       emergency,
     }),
@@ -1301,21 +1297,14 @@ export async function requestDiscontinueTransportation(input: {
   const busCompanyEmail = usableOpsEmail(input.busCompanyEmail || "");
   const coordinatorEmail = usableOpsEmail(input.coordinatorEmail || "");
   const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
-  const parentPhone = input.parentPhone?.trim() || "";
-  const parentPhone2 = input.parentPhone2?.trim() || "";
+  const parentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
+  const parentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
   if (!parentSmsNumbers(parentPhone, parentPhone2).length) {
     return { ok: false as const, error: "Primary 1 phone is required." };
   }
-  if (!parentEmail) return { ok: false as const, error: "Parent email is required." };
   if (!teacherEmail) return { ok: false as const, error: "Teacher email is required." };
   if (!busCompanyEmail) {
     return { ok: false as const, error: "Bus company email is required." };
-  }
-  if (!coordinatorEmail) {
-    return { ok: false as const, error: "Coordinator email is required." };
-  }
-  if (!frontDeskEmail) {
-    return { ok: false as const, error: "Front Desk email is required." };
   }
 
   after(() =>
@@ -1323,10 +1312,12 @@ export async function requestDiscontinueTransportation(input: {
       saveSchoolBusCompanyEmail(user.schoolId, busCompanyEmail).catch(
         () => undefined,
       ),
-      saveSchoolDeskNotifyEmails(user.schoolId, {
-        coordinatorEmail,
-        frontDeskEmail,
-      }).catch(() => undefined),
+      coordinatorEmail || frontDeskEmail
+        ? saveSchoolDeskNotifyEmails(user.schoolId, {
+            coordinatorEmail,
+            frontDeskEmail,
+          }).catch(() => undefined)
+        : Promise.resolve(),
     ]).then(
       () => undefined,
       () => undefined,
@@ -1334,7 +1325,7 @@ export async function requestDiscontinueTransportation(input: {
   );
 
   const student = loaded.effective;
-  student.parentEmail = parentEmail;
+  student.parentEmail = parentEmail || student.parentEmail || "";
   student.parentPhone = parentPhone || student.parentPhone;
   student.parentPhone2 = parentPhone2;
   student.teacherEmail = teacherEmail;
@@ -1395,9 +1386,8 @@ export async function requestDiscontinueTransportation(input: {
       parentEmail,
       teacherEmail,
       busCompanyEmail,
-      notifySchool: true,
-      schoolId: user.schoolId,
-      schoolEmails: [coordinatorEmail, frontDeskEmail].filter(Boolean),
+      notifySchool: false,
+      schoolEmails: [],
     }),
   );
 
@@ -1543,14 +1533,11 @@ export async function confirmDiscontinueTransportation(input: {
       waiting: false,
       parentSms: "discontinued",
       sendParentSms: Boolean(emails.parentPhone || emails.parentPhone2),
-      parentEmail: emails.parentEmail,
+      parentEmail: emails.parentEmail || undefined,
       teacherEmail: emails.teacherEmail,
       busCompanyEmail: emails.busCompanyEmail,
-      notifySchool: true,
-      schoolId: request.schoolId,
-      schoolEmails: [emails.coordinatorEmail, emails.frontDeskEmail].filter(
-        Boolean,
-      ),
+      notifySchool: false,
+      schoolEmails: [],
     }),
   );
 
@@ -2000,8 +1987,8 @@ export async function sendAssignedBusNotice(input: {
   const student = {
     ...loaded.effective,
     parentEmail,
-    parentPhone: (input.parentPhone || "").trim(),
-    parentPhone2: (input.parentPhone2 || "").trim(),
+    parentPhone: formatPhonePlus((input.parentPhone || "").trim()),
+    parentPhone2: formatPhonePlus((input.parentPhone2 || "").trim()),
     teacherEmail,
   };
 
@@ -2022,9 +2009,8 @@ export async function sendAssignedBusNotice(input: {
     teacherEmail,
     teacherEmails: teacherEmail ? [teacherEmail] : [],
     busCompanyEmail,
-    notifySchool: true,
-    schoolId,
-    schoolEmails,
+    notifySchool: false,
+    schoolEmails: [],
   });
 
   revalidatePath("/company");

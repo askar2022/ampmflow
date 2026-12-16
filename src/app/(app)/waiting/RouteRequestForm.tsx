@@ -11,6 +11,7 @@ import {
   fieldClass,
   type NotifyDraft,
 } from "@/components/RequestWizard";
+import { formatPhonePlus } from "@/lib/phone-format";
 
 const GRADES = ["K", "1", "2", "3", "4", "5", "6", "7", "8"];
 const STEPS = ["Student information", "Contact & address", "Review & submit"];
@@ -65,7 +66,6 @@ export function RouteRequestForm() {
     }
     if (current === 2) {
       if (!notify.parentPhone.trim()) return "Enter the Primary 1 phone.";
-      if (!notify.parentEmail.trim()) return "Enter the parent email.";
       if (!address.trim()) return "Enter the student address.";
       if (!notify.busCompanyEmail.trim()) {
         return "Enter the bus company email.";
@@ -224,13 +224,20 @@ export function RouteRequestForm() {
               <input
                 value={notify.parentPhone}
                 onChange={(event) =>
-                  setNotify({ ...notify, parentPhone: event.target.value })
+                  setNotify({
+                    ...notify,
+                    parentPhone: formatPhonePlus(event.target.value),
+                  })
                 }
+                placeholder="308-391-2861"
                 className={fieldClass()}
               />
+              <span className="mt-1 block text-xs font-normal text-muted">
+                +1 is added automatically.
+              </span>
             </label>
             <label className="text-sm font-semibold">
-              Parent email *
+              Parent email (optional)
               <input
                 type="email"
                 value={notify.parentEmail}

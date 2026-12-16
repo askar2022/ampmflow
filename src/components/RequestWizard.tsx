@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
-  Building2,
   Bus,
   Check,
   Mail,
@@ -17,6 +16,7 @@ import {
   searchWaitingStudents,
   type WaitingRequestStudent,
 } from "@/app/actions/waiting-form";
+import { formatPhonePlus } from "@/lib/phone-format";
 
 export function RequestWizardFrame({
   title,
@@ -282,14 +282,16 @@ export function NotificationRecipients({
       icon: Bus,
       email: true,
       sms: false,
+      required: true,
     },
     {
       key: "parentEmail" as const,
       title: "Parent / Guardian",
-      hint: "Receives transportation notification",
+      hint: "Phone is required for SMS. Email is optional.",
       icon: Users,
       email: true,
       sms: true,
+      required: false,
     },
     {
       key: "teacherEmail" as const,
@@ -298,22 +300,7 @@ export function NotificationRecipients({
       icon: Users,
       email: true,
       sms: false,
-    },
-    {
-      key: "coordinatorEmail" as const,
-      title: "Transportation Coordinator",
-      hint: "Receives a copy for monitoring",
-      icon: Building2,
-      email: true,
-      sms: false,
-    },
-    {
-      key: "frontDeskEmail" as const,
-      title: "Front Desk",
-      hint: "Receives a copy for school records",
-      icon: Building2,
-      email: true,
-      sms: false,
+      required: true,
     },
   ];
 
@@ -331,7 +318,7 @@ export function NotificationRecipients({
         {rows.map((row) => {
           const email = value[row.key] || "";
           const missing = row.email && email && !looksEmail(email);
-          const empty = row.email && !email.trim();
+          const empty = row.email && row.required && !email.trim();
           return (
             <div
               key={row.key}
@@ -367,11 +354,17 @@ export function NotificationRecipients({
                   type="tel"
                   value={value.parentPhone}
                   onChange={(event) =>
-                    onChange({ ...value, parentPhone: event.target.value })
+                    onChange({
+                      ...value,
+                      parentPhone: formatPhonePlus(event.target.value),
+                    })
                   }
-                  placeholder="Parent phone for SMS"
+                  placeholder="308-391-2861"
                   className={fieldClass(!value.parentPhone.trim())}
                 />
+                <p className="mt-1 text-xs text-muted">
+                  +1 is added automatically. Staff do not type the plus.
+                </p>
               ) : null}
               <input
                 type="email"
@@ -379,7 +372,11 @@ export function NotificationRecipients({
                 onChange={(event) =>
                   onChange({ ...value, [row.key]: event.target.value })
                 }
-                placeholder="Email"
+                placeholder={
+                  row.key === "parentEmail"
+                    ? "Parent email (optional)"
+                    : "Email"
+                }
                 className={fieldClass(Boolean(missing || empty))}
               />
               {missing ? (
@@ -389,6 +386,10 @@ export function NotificationRecipients({
               ) : empty ? (
                 <p className="mt-1 text-xs font-semibold text-amber-700">
                   Missing — this recipient will not be notified.
+                </p>
+              ) : row.key === "parentEmail" && !email.trim() ? (
+                <p className="mt-1 text-xs text-muted">
+                  No parent email — SMS still sends when a phone is entered.
                 </p>
               ) : null}
             </div>

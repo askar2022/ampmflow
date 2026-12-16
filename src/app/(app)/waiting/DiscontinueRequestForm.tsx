@@ -17,6 +17,7 @@ import {
   fieldClass,
   type NotifyDraft,
 } from "@/components/RequestWizard";
+import { formatPhonePlus } from "@/lib/phone-format";
 import { leavesSchoolReason } from "@/lib/leave-school";
 import type { Trip } from "@/lib/types";
 
@@ -89,8 +90,8 @@ export function DiscontinueRequestForm({
     setSelected(student);
     setNotify((current) => ({
       ...current,
-      parentPhone: student.parentPhone || "",
-      parentPhone2: student.parentPhone2 || "",
+      parentPhone: formatPhonePlus(student.parentPhone || ""),
+      parentPhone2: formatPhonePlus(student.parentPhone2 || ""),
       parentEmail: student.parentEmail || "",
       teacherEmail: student.teacherEmail || "",
     }));
@@ -116,16 +117,9 @@ export function DiscontinueRequestForm({
     }
     if (current === 3) {
       if (!notify.parentPhone.trim()) return "Primary 1 phone is required.";
-      if (!notify.parentEmail.trim()) return "Parent email is required.";
       if (!notify.teacherEmail.trim()) return "Teacher email is required.";
       if (!notify.busCompanyEmail.trim()) {
         return "Bus company email is required.";
-      }
-      if (!notify.coordinatorEmail.trim()) {
-        return "Coordinator email is required.";
-      }
-      if (!notify.frontDeskEmail.trim()) {
-        return "Front Desk email is required.";
       }
     }
     return "";

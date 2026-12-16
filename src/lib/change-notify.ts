@@ -613,14 +613,11 @@ export async function notifyTransportationChange(args: {
         ? await schoolStaffEmails(args.schoolId)
         : [];
 
-  if (!parent.length) skipped.push("parent (required)");
+  if (!parent.length) skipped.push("parent email (optional — skipped)");
   if (!teachers.length) skipped.push("teacher (required)");
   if (!company.length) skipped.push("bus company (required)");
-  if (
-    (args.notifySchool || args.schoolEmails !== undefined) &&
-    !schoolDesk.length
-  ) {
-    skipped.push("school (coordinator or front desk email needed)");
+  if (args.notifySchool && !schoolDesk.length) {
+    skipped.push("school (no coordinator or front desk email)");
   }
 
   const smsKind =
@@ -791,7 +788,7 @@ export async function notifyStudentLeft(args: {
     args.teacherEmail,
   );
 
-  if (!parent.length) skipped.push("parent (required)");
+  if (!parent.length) skipped.push("parent email (optional — skipped)");
   if (!teachers.length) skipped.push("teacher (required)");
   if (!company.length) skipped.push("bus company (required)");
 
@@ -878,11 +875,9 @@ export async function notifyRouteRequest(args: {
   grade: string;
   teacherName: string;
   parentPhone: string;
-  parentEmail: string;
+  parentEmail?: string;
   busCompanyEmail: string;
   teacherEmail?: string;
-  coordinatorEmail?: string;
-  frontDeskEmail?: string;
   address: string;
   emergency: string;
 }): Promise<ChangeNotice> {
@@ -917,11 +912,9 @@ export async function notifyRouteRequest(args: {
   const parent = uniqueEmails([args.parentEmail]);
   const company = uniqueEmails([args.busCompanyEmail]);
   const teachers = uniqueEmails([args.teacherEmail]);
-  const school = uniqueEmails([args.coordinatorEmail, args.frontDeskEmail]);
-  if (!parent.length) skipped.push("parent (email required)");
+  if (!parent.length) skipped.push("parent email (optional — skipped)");
   if (!company.length) skipped.push("bus company (email required)");
   if (!teachers.length) skipped.push("teacher (not on this request)");
-  if (!school.length) skipped.push("school (not on this request)");
   if (!smtpConfigured()) {
     skipped.push("email is not configured");
   } else {
@@ -946,13 +939,6 @@ export async function notifyRouteRequest(args: {
         subject: parentMail.subject,
         text: parentMail.text,
         html: parentMail.html,
-      },
-      {
-        label: "school",
-        to: school,
-        subject: companyMail.subject,
-        text: companyMail.text,
-        html: companyMail.html,
       },
     ];
 
