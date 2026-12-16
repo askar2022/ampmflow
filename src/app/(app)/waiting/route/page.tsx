@@ -2,6 +2,7 @@ import { getSession } from "@/lib/auth";
 import { RouteRequestForm } from "../RouteRequestForm";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /** Paint the form immediately — bus company email loads in the client. */
 export default async function WaitingRoutePage({

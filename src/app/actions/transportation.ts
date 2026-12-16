@@ -36,10 +36,18 @@ export type UpdateResult =
       warnings?: string[];
     };
 
-async function requireRecorder(duration: DurationType) {
+async function requireRecorder(
+  duration: DurationType,
+  daycarePermanent = false,
+) {
   const user = await getSession();
   if (!user) return { error: "Please sign in." as const, user: null };
-  if (!canRecordChange(user.role, duration)) {
+  const allowed =
+    canRecordChange(user.role, duration) ||
+    (daycarePermanent &&
+      duration === "PERMANENT" &&
+      user.role === "FRONT_DESK");
+  if (!allowed) {
     return {
       error:
         user.role === "FRONT_DESK"
@@ -54,7 +62,10 @@ async function requireRecorder(duration: DurationType) {
 export async function updateTransportation(
   input: UpdateInput,
 ): Promise<UpdateResult> {
-  const { user, error } = await requireRecorder(input.duration);
+  const { user, error } = await requireRecorder(
+    input.duration,
+    input.destination === "DAYCARE",
+  );
   if (!user || error) return { ok: false, error: error || "Unauthorized" };
 
   const loaded = await loadAccessibleStudent(user, input.studentId);

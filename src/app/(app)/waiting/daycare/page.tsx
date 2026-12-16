@@ -2,6 +2,7 @@ import { getSession } from "@/lib/auth";
 import { StudentChangeRequestForm } from "../StudentChangeRequestForm";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export default async function WaitingDaycarePage({
   searchParams,

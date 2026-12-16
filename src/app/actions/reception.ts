@@ -201,17 +201,27 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   if (extraIds.length) {
     const ids = [input.studentId, ...extraIds];
     if (!input.confirmReplaceChange) {
-      const changed: string[] = [];
-      for (const studentId of ids) {
-        const loaded = await loadStudent(studentId);
-        if (!loaded) continue;
-        const alreadyChanged =
-          loaded.effective.am.source === "TODAY" ||
-          loaded.effective.am.source === "DATE_RANGE" ||
-          loaded.effective.pm.source === "TODAY" ||
-          loaded.effective.pm.source === "DATE_RANGE";
-        if (alreadyChanged) changed.push(loaded.effective.fullName);
-      }
+      const activeTemps = await prisma.temporaryChange
+        .findMany({
+          where: {
+            studentId: { in: ids },
+            undone: false,
+            status: "APPROVED",
+            durationType: { in: ["TODAY", "DATE_RANGE"] },
+            endDate: { gte: todayKey() },
+          },
+          select: {
+            student: { select: { firstName: true, lastName: true } },
+          },
+        })
+        .catch(() => []);
+      const changed = [
+        ...new Set(
+          activeTemps.map((row) =>
+            `${row.student.firstName} ${row.student.lastName}`.trim(),
+          ),
+        ),
+      ];
       if (changed.length) {
         return {
           ok: false as const,
@@ -236,7 +246,13 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
         familyGroupId,
         teacherEmail,
         confirmReplaceChange: true,
-      });
+      }).catch((error: unknown) => ({
+        ok: false as const,
+        error:
+          error instanceof Error && error.message
+            ? error.message
+            : "Could not save this student.",
+      }));
       if (!result.ok) {
         failed.push(
           `${loaded?.effective.fullName || "Student"}: ${result.error}`,

@@ -366,7 +366,7 @@ function choose(student: WaitingRequestStudent) {
           new Promise<never>((_, reject) =>
             window.setTimeout(
               () => reject(new Error("timeout")),
-              includedIds.length > 1 ? 45000 : 20000,
+              Math.min(120000, Math.max(20000, includedIds.length * 20000)),
             ),
           ),
         ]);
