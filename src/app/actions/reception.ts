@@ -193,6 +193,51 @@ async function routeId(schoolId: string, number: string, trip: Trip) {
   return route.id;
 }
 
+/** Names for a family daycare save. Skips Prisma — that pooler hangs in production. */
+async function familyStudentNames(ids: string[]) {
+  const names = new Map<string, string>();
+  const db = supabaseAdmin();
+  if (!db || !ids.length) return names;
+  const { data } = await db
+    .from("Student")
+    .select("id, firstName, lastName")
+    .in("id", ids);
+  for (const row of data || []) {
+    const name = `${row.firstName || ""} ${row.lastName || ""}`.trim();
+    if (row.id && name) names.set(String(row.id), name);
+  }
+  return names;
+}
+
+/**
+ * Students in this family who already have a short-term change.
+ * null means the check could not run, so each student is checked on save.
+ */
+async function familyStudentsWithActiveTemp(
+  ids: string[],
+  names: Map<string, string>,
+): Promise<string[] | null> {
+  const db = supabaseAdmin();
+  if (!db) return null;
+  const { data, error } = await db
+    .from("TemporaryChange")
+    .select("studentId")
+    .in("studentId", ids)
+    .eq("undone", false)
+    .eq("status", "APPROVED")
+    .in("durationType", ["TODAY", "DATE_RANGE"])
+    .gte("endDate", todayKey());
+  if (error) return null;
+  if (!data?.length) return [];
+  return [
+    ...new Set(
+      data
+        .map((row) => names.get(String(row.studentId || "")) || "")
+        .filter(Boolean),
+    ),
+  ];
+}
+
 export async function saveReceptionChange(input: ReceptionChangeInput) {
   const extraIds = [
     ...new Set(
@@ -203,53 +248,39 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   ];
   if (extraIds.length) {
     const ids = [input.studentId, ...extraIds];
+    const names = await familyStudentNames(ids);
+    let tempsClear = Boolean(input.confirmReplaceChange);
     if (!input.confirmReplaceChange) {
-      const activeTemps = await prisma.temporaryChange
-        .findMany({
-          where: {
-            studentId: { in: ids },
-            undone: false,
-            status: "APPROVED",
-            durationType: { in: ["TODAY", "DATE_RANGE"] },
-            endDate: { gte: todayKey() },
-          },
-          select: {
-            student: { select: { firstName: true, lastName: true } },
-          },
-        })
-        .catch(() => []);
-      const changed = [
-        ...new Set(
-          activeTemps.map((row) =>
-            `${row.student.firstName} ${row.student.lastName}`.trim(),
-          ),
-        ),
-      ];
-      if (changed.length) {
+      const changed = await familyStudentsWithActiveTemp(ids, names);
+      if (changed?.length) {
         return {
           ok: false as const,
           needsConfirm: true as const,
           error: `${changed.join(", ")} already ${changed.length === 1 ? "has" : "have"} a change. Confirm to save this daycare request for the family.`,
         };
       }
+      if (changed) tempsClear = true;
     }
 
     const saved: string[] = [];
     const failed: string[] = [];
     const familyGroupId = input.familyGroupId || randomUUID();
     for (const studentId of ids) {
-      const loaded = await loadStudent(studentId).catch(() => null);
+      const studentName = names.get(studentId) || "Student";
       const teacherEmail =
         usableTeacherEmail(input.teacherByStudent?.[studentId] || "") ||
-        usableTeacherEmail(loaded?.effective.teacherEmail || "") ||
         input.teacherEmail;
-      const result = await saveReceptionChange({
+      const result: {
+        ok: boolean;
+        error?: string;
+        needsConfirm?: boolean;
+      } = await saveReceptionChange({
         ...input,
         studentId,
         siblingIds: undefined,
         familyGroupId,
         teacherEmail,
-        confirmReplaceChange: true,
+        confirmReplaceChange: tempsClear || Boolean(input.confirmReplaceChange),
       }).catch((error: unknown) => ({
         ok: false as const,
         error:
@@ -258,12 +289,17 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
             : "Could not save this student.",
       }));
       if (!result.ok) {
-        failed.push(
-          `${loaded?.effective.fullName || "Student"}: ${result.error}`,
-        );
+        if ("needsConfirm" in result && result.needsConfirm && !saved.length) {
+          return {
+            ok: false as const,
+            needsConfirm: true as const,
+            error: String(result.error || "Confirm to save this daycare request."),
+          };
+        }
+        failed.push(`${studentName}: ${result.error}`);
         continue;
       }
-      saved.push(loaded?.effective.fullName || "Student");
+      saved.push(studentName);
     }
     if (!saved.length) {
       return {
@@ -302,25 +338,6 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
     return { ok: false as const, error: "Choose morning, afternoon, or both." };
   }
 
-  const loaded = await loadStudent(input.studentId).catch(() => null);
-  if (loaded && loaded.record.schoolId !== user.schoolId) {
-    return { ok: false as const, error: "Student not found." };
-  }
-
-  const alreadyChanged = loaded
-    ? loaded.effective.am.source === "TODAY" ||
-      loaded.effective.am.source === "DATE_RANGE" ||
-      loaded.effective.pm.source === "TODAY" ||
-      loaded.effective.pm.source === "DATE_RANGE"
-    : false;
-  if (loaded && alreadyChanged && !input.confirmReplaceChange) {
-    return {
-      ok: false as const,
-      needsConfirm: true as const,
-      error: `${loaded.effective.fullName} already has a change. Morning: ${planSummary(loaded.effective.am, "AM")}. Afternoon: ${planSummary(loaded.effective.pm, "PM")}. Was that a mistake? Confirm to save a new change.`,
-    };
-  }
-
   const destination = input.destination;
   const needsCompanyBus = destination === "DAYCARE" || destination === "CUSTOM";
   const busNumber = needsCompanyBus
@@ -335,7 +352,6 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
   const frontDeskEmail = usableOpsEmail(input.frontDeskEmail || "");
   const parentPhone = formatPhonePlus(input.parentPhone?.trim() || "");
   const parentPhone2 = formatPhonePlus(input.parentPhone2?.trim() || "");
-  const previous = loaded ? planLine(loaded.effective, input.trips) : "";
 
   if (!parentSmsNumbers(parentPhone, parentPhone2).length) {
     return { ok: false as const, error: "Primary 1 phone is required so we can text the change." };
@@ -442,6 +458,25 @@ export async function saveReceptionChange(input: ReceptionChangeInput) {
     };
   }
 
+  // HTTPS already returned. Prisma is only the fallback, and it often hangs live.
+  const loaded = await loadStudent(input.studentId).catch(() => null);
+  if (loaded && loaded.record.schoolId !== user.schoolId) {
+    return { ok: false as const, error: "Student not found." };
+  }
+  const alreadyChanged = loaded
+    ? loaded.effective.am.source === "TODAY" ||
+      loaded.effective.am.source === "DATE_RANGE" ||
+      loaded.effective.pm.source === "TODAY" ||
+      loaded.effective.pm.source === "DATE_RANGE"
+    : false;
+  if (loaded && alreadyChanged && !input.confirmReplaceChange) {
+    return {
+      ok: false as const,
+      needsConfirm: true as const,
+      error: `${loaded.effective.fullName} already has a change. Morning: ${planSummary(loaded.effective.am, "AM")}. Afternoon: ${planSummary(loaded.effective.pm, "PM")}. Was that a mistake? Confirm to save a new change.`,
+    };
+  }
+  const previous = loaded ? planLine(loaded.effective, input.trips) : "";
   if (!loaded) {
     return { ok: false as const, error: "Student not found." };
   }
